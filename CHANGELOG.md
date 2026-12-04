@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/kislow/kio/compare/v0.2.3...v0.3.0) (2026-12-04)
+
+
+### Features
+
+* approval policy, Vibe worker, least-used roles and delegate gc ([#11](https://github.com/kislow/kio/issues/11)) ([4b1a0fe](https://github.com/kislow/kio/commit/4b1a0fe6ba51dd0fd78d24311dfc1d5be459a125))
+
 ## [0.2.3](https://github.com/kislow/kio/compare/v0.2.2...v0.2.3) (2026-11-12)
 
 
