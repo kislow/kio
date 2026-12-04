@@ -183,7 +183,7 @@ func (a *App) attach(ctx context.Context, tm Tmux) error {
 }
 
 func (a *App) meccaNew(ctx context.Context, args []string) error {
-	na, err := ki.ParseMeccaNew(args, orDefault(a.Getenv("KI_AGENT"), "claude"))
+	na, err := ki.ParseMeccaNew(args, a.Getenv("KI_AGENT"))
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -210,6 +210,11 @@ func (a *App) meccaNew(ctx context.Context, args []string) error {
 	cfg, err := projects.Load(pf)
 	if err != nil {
 		return fmt.Errorf("loading %s: %w", pf, err)
+	}
+	if na.Agent == "" {
+		if err := a.meccaPlanner(cfg, &na); err != nil {
+			return err
+		}
 	}
 	dir, err := a.meccaCheckout(ctx, na.Target, cfg)
 	if err != nil {
@@ -248,6 +253,30 @@ func (a *App) meccaNew(ctx context.Context, args []string) error {
 			return fmt.Errorf("selecting %s: %w", w.Name, err)
 		}
 		return a.attach(ctx, tm)
+	}
+	return nil
+}
+
+// meccaPlanner picks the agent of a window no --agent, KI_AGENT or job named,
+// the way `ki` itself does: the first eligible provider of roles.planner, else
+// claude. The planner's own model is passed on unless --model or KI_MODEL
+// names one, and --mode is checked against the agent picked.
+func (a *App) meccaPlanner(cfg *projects.Config, na *ki.MeccaNewArgs) error {
+	m, err := a.machine(cfg)
+	if err != nil {
+		return err
+	}
+	sa, err := a.resolveSession("", m)
+	printSkipped(a.Stderr, ki.RolePlanner, sa.Skipped)
+	if err != nil {
+		return err
+	}
+	na.Agent = sa.Agent
+	if na.Model == "" && a.Getenv("KI_MODEL") == "" {
+		na.Model = sa.Provider.Model
+	}
+	if err := na.Validate(); err != nil {
+		return fail("%v", err)
 	}
 	return nil
 }

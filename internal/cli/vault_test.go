@@ -165,6 +165,15 @@ func TestVaultPushRefusals(t *testing.T) {
 		}
 		gitIn(t, v.a, "remote", "set-url", "origin", v.origin)
 	})
+	t.Run("unlisted vault repo whose owner maps to an identity with vault false", func(t *testing.T) {
+		gitIn(t, v.a, "remote", "set-url", "origin", "https://github.com/work/notes")
+		_, err := v.push(t, v.a)
+		if !isUserError(err) || !strings.Contains(err.Error(), `not listed in projects.yaml and its owner maps to identity "work", which has vault: false`) ||
+			strings.Contains(err.Error(), "fix projects.yaml") {
+			t.Fatalf("got %v", err)
+		}
+		gitIn(t, v.a, "remote", "set-url", "origin", v.origin)
+	})
 	t.Run("from a repo whose identity never reaches the vault", func(t *testing.T) {
 		gitIn(t, v.repo, "remote", "add", "origin", "https://github.com/work/app")
 		_, err := v.push(t, v.a)

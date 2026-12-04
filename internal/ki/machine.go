@@ -78,6 +78,8 @@ type Delegate struct {
 	Queue bool
 	// QueueParallel is how many queued jobs may run at once; zero means DefaultQueueParallel.
 	QueueParallel int
+	// MinFreeGB is the free disk, in GB, under which ki delegate refuses to start a job; zero means DefaultMinFreeGB.
+	MinFreeGB int
 }
 
 type rawMachine struct {
@@ -96,6 +98,7 @@ type rawDelegate struct {
 	NotifyStall   bool     `yaml:"notify_stall"`
 	Queue         bool     `yaml:"queue"`
 	QueueParallel int      `yaml:"queue_parallel"`
+	MinFreeGB     int      `yaml:"min_free_gb"`
 }
 
 // LoadMachine reads the machine file. A missing file returns nil, nil: the
@@ -209,13 +212,16 @@ func parseDelegate(path string, raw *rawDelegate) (Delegate, error) {
 	if raw == nil {
 		return Delegate{}, nil
 	}
-	if len(raw.Allow) == 0 && raw.Stall == "" && !raw.NotifyStall && !raw.Queue && raw.QueueParallel == 0 {
+	if len(raw.Allow) == 0 && raw.Stall == "" && !raw.NotifyStall && !raw.Queue && raw.QueueParallel == 0 && raw.MinFreeGB == 0 {
 		return Delegate{}, fmt.Errorf("%s: delegate.allow must list at least one command (a binary like git, or `binary subcommand`)", path)
 	}
 	if raw.QueueParallel < 0 {
 		return Delegate{}, fmt.Errorf("%s: delegate.queue_parallel: %d cannot be negative", path, raw.QueueParallel)
 	}
-	d := Delegate{NotifyStall: raw.NotifyStall, Queue: raw.Queue, QueueParallel: raw.QueueParallel}
+	if raw.MinFreeGB < 0 {
+		return Delegate{}, fmt.Errorf("%s: delegate.min_free_gb: %d cannot be negative", path, raw.MinFreeGB)
+	}
+	d := Delegate{NotifyStall: raw.NotifyStall, Queue: raw.Queue, QueueParallel: raw.QueueParallel, MinFreeGB: raw.MinFreeGB}
 	if raw.Stall != "" {
 		stall, err := time.ParseDuration(raw.Stall)
 		if err != nil || stall <= 0 {
@@ -264,8 +270,19 @@ func (m *Machine) QueueParallel() int {
 	return m.Delegate.QueueParallel
 }
 
+// DefaultMinFreeGB is the free disk under which a delegation is refused unless delegate.min_free_gb says otherwise.
+const DefaultMinFreeGB = 2
+
+// MinFreeGB is the free disk, in GB, a job needs to start.
+func (m *Machine) MinFreeGB() int {
+	if m == nil || m.Delegate.MinFreeGB == 0 {
+		return DefaultMinFreeGB
+	}
+	return m.Delegate.MinFreeGB
+}
+
 func (d Delegate) isZero() bool {
-	return len(d.Allow) == 0 && d.Stall == 0 && !d.NotifyStall && !d.Queue && d.QueueParallel == 0
+	return len(d.Allow) == 0 && d.Stall == 0 && !d.NotifyStall && !d.Queue && d.QueueParallel == 0 && d.MinFreeGB == 0
 }
 
 // DelegateAllow is the edits mode's allow-list, nil when the machine has none.
@@ -339,13 +356,15 @@ func RenderMachine(m Machine) string {
 	if len(m.Models) == 0 && len(m.Effort) == 0 && len(m.Roles) == 0 && m.Delegate.isZero() && len(m.Sections) == 0 {
 		b.WriteString("# models:\n#   judgement: {claude: opus, codex: gpt-5}\n#   execution: {claude: sonnet, codex: gpt-5-mini}\n#   search: {claude: haiku}\n#   writing: {claude: haiku}\n# effort:\n#   execution: medium\n")
 		b.WriteString("#\n# Roles let `ki delegate --role <class>` pick the worker: ordered keeps the\n")
-		b.WriteString("# first provider busy with the rest as failover, round-robin takes weighted\n")
-		b.WriteString("# turns. A provider is `agent:model` or {agent, model, weight, daily_jobs}.\n")
+		b.WriteString("# first provider busy with the rest as failover, least-used goes to the\n")
+		b.WriteString("# subscription furthest under its pace (ki delegate usage), round-robin takes weighted\n")
+		b.WriteString("# turns. A provider is `agent:model` or {agent, model, weight, daily_jobs,\n")
+		b.WriteString("# enabled}; `enabled: false` keeps it listed but never picked.\n")
 		b.WriteString("# The planner role is the same shape and starts a bare `ki` on its first eligible\n")
 		b.WriteString("# provider (--agent and KI_AGENT win; without it `ki` starts claude).\n")
 		b.WriteString("# roles:\n#   execution:\n#     strategy: ordered\n#     providers: [codex:gpt-5-mini, claude:sonnet, agy:gemini-3.8-flash-low]\n#   writing:\n#     providers: [claude:haiku]\n#   planner:\n#     providers: [claude:opus, codex:gpt-5]\n")
 		b.WriteString("#\n" + delegateComment("# "))
-		b.WriteString("# delegate:\n#   allow: [git, gh, go, make]\n#   stall: 15m\n#   notify_stall: true\n#   queue: true\n#   queue_parallel: 2\n")
+		b.WriteString("# delegate:\n#   allow: [git, gh, go, make]\n#   stall: 15m\n#   notify_stall: true\n#   queue: true\n#   queue_parallel: 2\n#   min_free_gb: 2\n")
 		b.WriteString("#\n" + sessionsComment("# "))
 		b.WriteString("# sessions:\n#   subagents:\n#     allow: [Explore]\n")
 		return b.String()
@@ -390,7 +409,8 @@ func delegateComment(prefix string) string {
 		prefix + "stall is how long a streaming worker may print nothing before ki ends it as\n" +
 		prefix + "STALLED (default 15m, --stall per job); notify_stall shows a macOS notification.\n" +
 		prefix + "queue: true queues a job whose role has no provider available (as --when-available);\n" +
-		prefix + "queue_parallel is how many queued jobs run at once (default 2).\n"
+		prefix + "queue_parallel is how many queued jobs run at once (default 2).\n" +
+		prefix + "min_free_gb is the free disk under which a delegation is refused (default 2).\n"
 }
 
 // renderDelegate writes the delegate block the way LoadMachine reads it, the
@@ -419,6 +439,9 @@ func renderDelegate(b *strings.Builder, d Delegate) {
 	}
 	if d.QueueParallel > 0 {
 		fmt.Fprintf(b, "  queue_parallel: %d\n", d.QueueParallel)
+	}
+	if d.MinFreeGB > 0 {
+		fmt.Fprintf(b, "  min_free_gb: %d\n", d.MinFreeGB)
 	}
 }
 

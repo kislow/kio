@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,10 +27,14 @@ type Session struct {
 	Sensitive bool
 	Identity  *projects.Identity
 	Board     string
-	// Unmapped is true for a repo that is not in projects.yaml. It gets cortex
-	// only (plus any --brain), no identity check and no GH_TOKEN, so ki refuses
-	// to start it without --force.
+	// Unmapped is true for a repo that is not in projects.yaml and whose owner
+	// gives no identity. It gets cortex only (plus any --brain), no identity
+	// check and no GH_TOKEN, so ki refuses to start it without --force.
 	Unmapped bool
+	// OwnerInferred is true for a repo that is not in projects.yaml but whose
+	// owner's projects all belong to one identity: the session acts as that
+	// identity and still reads cortex only (plus any --brain).
+	OwnerInferred bool
 	// Folder is true for a session started outside a git repo (ResolveFolder,
 	// IdentitySession): there is no repo email to check and no repo to refuse.
 	Folder bool
@@ -51,12 +56,16 @@ func ValidateBrains(brains []string) error {
 
 // Resolve finds the scope for the repo with this git remote. A repo listed
 // under several project names gets the union of their brains. An unknown repo
-// is Unmapped and gets cortex only, never "every brain the token grants".
+// gets cortex only, never "every brain the token grants": it takes its owner's
+// identity when that is unambiguous (OwnerInferred), else it is Unmapped.
 func Resolve(cfg *projects.Config, remote string, extra []string) Session {
 	var s Session
 	repo, err := projects.NormalizeRepo(remote)
+	if err != nil {
+		repo = ""
+	}
 	for _, p := range cfg.Projects {
-		if err != nil || p.Repo != repo {
+		if repo == "" || p.Repo != repo {
 			continue
 		}
 		s.Projects = append(s.Projects, p.Name)
@@ -70,7 +79,9 @@ func Resolve(cfg *projects.Config, remote string, extra []string) Session {
 		}
 	}
 	if len(s.Projects) == 0 {
-		s.Unmapped = true
+		s.Identity = ownerIdentity(cfg, repo)
+		s.OwnerInferred = s.Identity != nil
+		s.Unmapped = !s.OwnerInferred
 		s.Brains = []string{scope.Cortex}
 	}
 	s.Brains = appendUnique(s.Brains, extra...)
@@ -80,6 +91,28 @@ func Resolve(cfg *projects.Config, remote string, extra []string) Session {
 		}
 	}
 	return s
+}
+
+// ownerIdentity is the identity of every project under the owner of this
+// normalised repo URL, or nil when the owner has no project or projects of
+// more than one identity. Only the identity is taken: the owner's brains are
+// never added, since that would widen a scope nobody listed.
+func ownerIdentity(cfg *projects.Config, repo string) *projects.Identity {
+	if repo == "" {
+		return nil
+	}
+	owner := repo[:strings.LastIndex(repo, "/")+1]
+	var id *projects.Identity
+	for _, p := range cfg.Projects {
+		if !strings.HasPrefix(p.Repo, owner) {
+			continue
+		}
+		if id != nil && id.Name != p.Identity.Name {
+			return nil
+		}
+		id = &p.Identity
+	}
+	return id
 }
 
 func appendUnique(list []string, items ...string) []string {
@@ -184,12 +217,15 @@ type Launch struct {
 
 // LaunchInput gathers what BuildLaunch needs.
 type LaunchInput struct {
-	Agent            string
-	AgentArgs        []string
-	Session          Session
-	Token            string
-	MCPURL           string
-	MCPConfigPath    string
+	Agent         string
+	AgentArgs     []string
+	Session       Session
+	Token         string
+	MCPURL        string
+	MCPConfigPath string
+	// MCP is the content of MCPConfigPath, for agents that take their servers
+	// from the environment rather than a file (Vibe).
+	MCP              MCPConfig
 	InstructionsPath string
 	GHToken          string
 	// Model, when set, is passed to the agent (claude and codex take --model);
@@ -275,6 +311,16 @@ func BuildLaunch(in LaunchInput) Launch {
 		}
 		if in.Effort != "" {
 			argv = append(argv, "--effort", in.Effort)
+		}
+	case "vibe":
+		maps.Copy(env, VibeEnv(in.MCP))
+		// --model applies to headless runs only; active_model is the interactive
+		// equivalent, and takes an alias from the user's models list.
+		if in.Model != "" {
+			env["VIBE_ACTIVE_MODEL"] = in.Model
+		}
+		if in.Resume != "" {
+			argv = append(argv, "--resume", in.Resume)
 		}
 	}
 	argv = append(argv, in.ModeArgs...)

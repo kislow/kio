@@ -32,9 +32,9 @@ Flags for `new`:
 
 | Flag | Effect |
 | --- | --- |
-| `--agent claude\|codex\|cursor-agent\|agy` | The agent `ki` starts (default `KI_AGENT`, else `claude`; a job id sets it to the job's agent) |
+| `--agent claude\|codex\|cursor-agent\|agy` | The agent `ki` starts (default `KI_AGENT`, else the first eligible provider of `roles.planner` in the machine file, else `claude`; a job id sets it to the job's agent). A planner pick that skips a provider (over quota, not on `PATH`) says so on stderr, and the pick's model is passed as `--model` unless `--model` or `KI_MODEL` is set |
 | `--task "..."` | Names the window `<project>/<task-slug>` and is shown by `ls`. It is not sent to the agent; pass a first prompt after `--` if you want one |
-| `--mode ask\|auto\|edits\|skip` | [Permission mode](laptop-setup.md#permission-modes), passed to the window's `ki` as `--mode`, so it shows in the window's command line. Checked before the window opens, including whether the agent has that mode (agy has no `auto`); without it, the window's `ki` uses `KI_MODE` or `ask` |
+| `--mode ask\|auto\|edits\|skip` | [Permission mode](laptop-setup.md#permission-modes), passed to the window's `ki` as `--mode`, so it shows in the window's command line. Checked before the window opens, including whether the agent, as resolved above, has that mode (agy has no `auto`); without it, the window's `ki` uses `KI_MODE` or `ask` |
 | `--name N` | Window name instead of `<project>/<task-slug>`. No spaces, dots or colons |
 | `--brain B`, `--model M`, `--force` | Passed to `ki` unchanged |
 | `--attach` | Attach to the new window straight away |
@@ -62,7 +62,7 @@ checkouts:
 
 With `~/repos` as a root, `ki mecca new work-service` finds `~/repos/infra/service`: the folder is named after the repo, not the `work-` project name, and the match is confirmed by its `origin` (`acme/service`).
 
-A repo that is not in `projects.yaml` is refused before a window opens, as `ki` refuses it; `--force` opens a session there without an identity, acting as gh's active account.
+A repo that is not in `projects.yaml` is refused before a window opens, as `ki` refuses it, unless its owner's projects all belong to one identity (then the window runs as that identity with cortex only); `--force` opens a session there without an identity, acting as gh's active account.
 
 ## Status
 

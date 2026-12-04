@@ -37,7 +37,7 @@ func TestInstructionsRunFileFollowsTheText(t *testing.T) {
 func TestHeadlessInstructionsGoInFrontOfTheTaskForCodexAndCursor(t *testing.T) {
 	h := &Headless{Task: "do it", LastMessage: "/j/last.txt", Instructions: "# I\n"}
 	want := "# I\n\n---\n\ndo it"
-	for agent, task := range map[string]string{"codex": want, "cursor-agent": want, "agent": want, "claude": "do it", "agy": "do it"} {
+	for agent, task := range map[string]string{"codex": want, "cursor-agent": want, "agent": want, "agy": want, "claude": "do it"} {
 		args := headlessArgs(agent, h)
 		if got := args[len(args)-1]; got != task {
 			t.Errorf("%s: got %q, want %q", agent, got, task)

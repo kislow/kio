@@ -174,7 +174,7 @@ func TestStatusAndDoctorNameTheConfigInstructions(t *testing.T) {
 }
 
 // Each worker carries the text its interactive session gets: Claude Code as
-// the appended file, Codex and Cursor in front of the task. agy gets none.
+// the appended file, Codex, Cursor and agy in front of the task.
 func TestDelegatedWorkersCarryTheCombinedInstructions(t *testing.T) {
 	const combined = "# Instructions\n\n# Owner conventions\n\nUse sentence case."
 	for _, tt := range []struct {
@@ -184,6 +184,7 @@ func TestDelegatedWorkersCarryTheCombinedInstructions(t *testing.T) {
 		{"claude", claudeDone, false},
 		{"codex", codexEvents, true},
 		{"agent", cursorBlocked, true},
+		{"agy", `{"event":"result","result":{"conversation_id":"e2","status":"SUCCESS","response":"DONE: hi"}}`, true},
 	} {
 		t.Run(tt.agent, func(t *testing.T) {
 			d := newDelegateEnv(t)

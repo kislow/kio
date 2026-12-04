@@ -24,6 +24,38 @@ We follow established standards instead of rewriting them, and add our own rules
 8. **SHOULD** have tests alongside the code for critical paths (target 80%+ coverage there). A test that cannot fail is worse than none.
 9. **SHOULD** keep feature flags in environment variables, with no cache that lacks an expiry or invalidation rule.
 
+## Pull requests
+
+**MUST** open every pull request description with a short summary in three parts, so a reviewer knows what changed and why before reading the diff:
+
+- **What**: one or two sentences on what the change does.
+- **Why**: the problem it solves. For a bug, quote the code that caused it: a few lines in a fenced block, with the path and line, and one sentence on how it goes wrong.
+- **How**: the approach in a few bullets, and how it was tested (the commands run, or what was checked by hand).
+
+Then the closing line (`Closes #<issue>`), and anything a reviewer needs beyond that (a done-when checklist, follow-ups). Keep the three parts short: the diff carries the detail.
+
+````markdown
+## What
+The status page reports a GitHub login that timed out as "not logged in".
+
+## Why
+A timed-out token lookup loses its timeout on the way up, so the row turns red under load:
+
+`internal/status/probe.go:54`
+```go
+out, err := s.run(ctx, 10*time.Second, "", nil, "gh", "auth", "token", "--user", login)
+if err != nil || token == "" {
+	return nil, errors.New("no GitHub token for " + login)
+}
+```
+
+## How
+- Return the timeout error as it is, so the row says the check timed out.
+- Table test for timeout, missing token and success; `go test ./...`.
+
+Closes #123
+````
+
 ## Applying these in a repo
 
 - A repo's own config (its linter settings, formatter, existing patterns) is followed where these files are silent. Where they conflict, these files win, unless an active decision for the repo says otherwise; then follow the decision and say so.

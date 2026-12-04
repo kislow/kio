@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -349,6 +350,47 @@ projects:
 	}
 	if got := askBrains(cfg, repo, "me", nil); !slices.Equal(got, []string{"cortex", "home"}) {
 		t.Fatalf("another identity's repo decided the brains: %v", got)
+	}
+}
+
+func TestAskInAnInferredRepoReadsTheIdentitysBrains(t *testing.T) {
+	d := newAskEnv(t, "identities: [work]\n")
+	write(t, filepath.Join(d.harness, "deploy", "config", "projects.yaml"), `sensitive_brains: [client]
+identities:
+  work: {github_user: alice-work, email: alice@work.example, credential: work, vault: false, ingest: true}
+projects:
+  - {name: app, repo: https://github.com/work/app, identity: work, brains: [app, client]}
+  - {name: site, repo: https://github.com/work/site, identity: work, brains: [app, voice]}
+`)
+	d.worker["RESULT"] = claudeAnswer(askAnswer)
+	mcpCopy := filepath.Join(t.TempDir(), "mcp.json")
+	d.worker["COPY_MCP_CONFIG"] = mcpCopy
+	brains := func() string {
+		t.Helper()
+		raw, err := os.ReadFile(mcpCopy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := regexp.MustCompile(`"X-Ki-Brains": "([^"]*)"`).FindSubmatch(raw)
+		if m == nil {
+			t.Fatalf("no brains header: %s", raw)
+		}
+		return string(m[1])
+	}
+
+	d.app.Dir = t.TempDir()
+	if err := d.ask("q?", "--identity", "work", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	outside := brains()
+
+	gitIn(t, d.repo, "remote", "add", "origin", inferredRemote)
+	d.app.Dir = d.repo
+	if err := d.ask("q?", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	if inside := brains(); inside != outside || strings.Contains(inside, "client") || inside != "cortex,app,voice" {
+		t.Fatalf("inferred repo read %q, --identity work outside a repo read %q", inside, outside)
 	}
 }
 

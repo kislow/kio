@@ -11,10 +11,11 @@ import (
 	"time"
 
 	"github.com/kislow/kio/internal/ki"
+	"github.com/kislow/kio/pkg/approval"
 	"github.com/kislow/kio/pkg/projects"
 )
 
-const approveUsage = `usage: ki approve <pr> [--review [--comment]] [--merge] [--dry-run] [--json] [--force]
+const approveUsage = `usage: ki approve <pr> [--review [--comment]] [--merge] [--mode manual|assisted|trusted] [--dry-run] [--json] [--force]
                   [--role execution | --agent claude|codex] [--model M] [--brain B]... [--timeout 30m] [--quiet]
 
 <pr> is a pull request URL or owner/repo#N. ki acts as the identity projects.yaml gives the repo,
@@ -31,7 +32,13 @@ Your own pull request cannot be approved: with --merge it is merged when the rep
 require a review, else refused. ki never bypasses branch protection.
 
 A closed, merged or draft pull request, and one whose checks are not all successful, skipped or
-neutral, is refused. --dry-run reads from GitHub and writes nothing; it does not start the review.`
+neutral, is refused. --dry-run reads from GitHub and writes nothing; it does not start the review.
+
+A project with an approve: block in projects.yaml is decided by that policy: reviewer sources, a
+gate command, hard stops, a daily cap and a kill switch (KI_APPROVE_KILL set, or an approve.kill file
+next to the job ledger). --mode overrides its mode for one run. manual reports the decision only,
+assisted and trusted approve when nothing stops it. With the policy active, --dry-run prints the
+decision as JSON.`
 
 type approveArgs struct {
 	ki.RunArgs
@@ -45,6 +52,8 @@ type approveArgs struct {
 	Role       string
 	AgentGiven bool
 	Timeout    time.Duration
+	// Mode overrides the project's approve mode for this run; "" keeps the policy's.
+	Mode approval.Mode
 }
 
 var bypassFlag = regexp.MustCompile(`^--(admin|bypass[a-z-]*|override[a-z-]*|force-merge)(=.*)?$`)
@@ -63,6 +72,13 @@ func parseApproveArgs(args []string) (approveArgs, error) {
 			ap.Comment = true
 		case a == "--merge":
 			ap.Merge = true
+		case a == "--mode" && i+1 < len(args):
+			m, err := approval.ParseMode(args[i+1])
+			if err != nil || args[i+1] == "" {
+				return ap, fail("--mode %q: use manual, assisted or trusted", args[i+1])
+			}
+			ap.Mode = m
+			i++
 		case a == "--dry-run":
 			ap.DryRun = true
 		case a == "--json":
@@ -121,25 +137,28 @@ type actor struct {
 	token   string
 	session ki.Session
 	cfg     *projects.Config
+	// policy is the project's approval policy, nil when there is none.
+	policy *approval.Policy
 }
 
 // approveResult is the one object --json prints.
 type approveResult struct {
-	PR        string      `json:"pr"`
-	URL       string      `json:"url"`
-	Author    string      `json:"author"`
-	Identity  string      `json:"identity"`
-	Mode      string      `json:"mode"`
-	Merge     bool        `json:"merge"`
-	DryRun    bool        `json:"dry_run"`
-	Checks    *ki.Summary `json:"checks"`
-	Verdict   string      `json:"verdict,omitempty"`
-	Action    string      `json:"action"`
-	Refusal   string      `json:"refusal,omitempty"`
-	Note      string      `json:"note,omitempty"`
-	Findings  string      `json:"findings,omitempty"`
-	ReviewJob string      `json:"review_job,omitempty"`
-	Job       string      `json:"job"`
+	PR        string             `json:"pr"`
+	URL       string             `json:"url"`
+	Author    string             `json:"author"`
+	Identity  string             `json:"identity"`
+	Mode      string             `json:"mode"`
+	Merge     bool               `json:"merge"`
+	DryRun    bool               `json:"dry_run"`
+	Checks    *ki.Summary        `json:"checks"`
+	Verdict   string             `json:"verdict,omitempty"`
+	Decision  *approval.Decision `json:"decision,omitempty"`
+	Action    string             `json:"action"`
+	Refusal   string             `json:"refusal,omitempty"`
+	Note      string             `json:"note,omitempty"`
+	Findings  string             `json:"findings,omitempty"`
+	ReviewJob string             `json:"review_job,omitempty"`
+	Job       string             `json:"job"`
 	// status is the ledger record's status.
 	status string
 }
@@ -162,6 +181,7 @@ func (a *App) approve(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	who.policy = approvePolicy(ap, who)
 	c := pullClient{run: a.ghRunner(), token: who.token, ref: ap.Ref}
 	if who.login == "" {
 		if who.login, err = c.Login(ctx); err != nil {
@@ -276,6 +296,9 @@ func (a *App) approveRun(ctx context.Context, ap approveArgs, who *actor, c pull
 		if err := ownMergeable(res, pr); err != nil {
 			return err
 		}
+	}
+	if who.policy != nil && !own {
+		return a.approveByPolicy(ctx, ap, who, c, pr, res)
 	}
 	if ap.DryRun {
 		res.status, res.Note = ki.ApproveDryRun, dryRunPlan(ap, own)
@@ -428,6 +451,9 @@ func (a *App) mergeOwn(ctx context.Context, c pullClient, pr ki.PullRequest, sec
 // says it is mergeable now. A change on a security surface is approved with
 // the second-reviewer note and never merged.
 func (a *App) approveAndMerge(ctx context.Context, ap approveArgs, c pullClient, pr ki.PullRequest, security string, res *approveResult) error {
+	if why := approval.KillSwitch(a.Getenv, a.jobsDir()); why != "" {
+		return res.refuse("approvals are stopped: %s", why)
+	}
 	url, err := c.Review(ctx, pr.HeadSHA, "APPROVE", ki.ApproveBody(security))
 	if err != nil {
 		return err
@@ -482,6 +508,9 @@ func (a *App) approveFinish(ap approveArgs, res *approveResult, started time.Tim
 }
 
 func (a *App) printApprove(ap approveArgs, res *approveResult) error {
+	if ap.DryRun && res.Decision != nil {
+		return a.printDecision(*res.Decision)
+	}
 	if ap.JSON {
 		if err := json.NewEncoder(a.Stdout).Encode(res); err != nil {
 			return fmt.Errorf("printing the result: %w", err)
@@ -491,6 +520,9 @@ func (a *App) printApprove(ap approveArgs, res *approveResult) error {
 	fmt.Fprintf(a.Stdout, "%s by %s, acting as %s (%s)\n", res.PR, orDefault(res.Author, "unknown"), res.Identity, res.Mode)
 	if c := res.Checks; c != nil {
 		fmt.Fprintf(a.Stdout, "checks: %d passed, %d skipped\n", c.Passed, c.Skipped)
+	}
+	if res.Decision != nil {
+		a.printDecisionText(*res.Decision)
 	}
 	if res.Findings != "" {
 		fmt.Fprintf(a.Stdout, "\n%s\n\n", res.Findings)

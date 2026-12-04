@@ -1,0 +1,27 @@
+identities:
+  personal: {github_user: alice, email: me@example.com, credential: personal, ingest: true}
+projects:
+  - name: app
+    repo: https://github.com/alice/app
+    identity: personal
+    brains: [cortex]
+    approve:
+      mode: trusted
+      reviewers:
+        - name: review-bot
+          logins: ["review-bot[bot]"]
+          marker: "<!-- review -->"
+          clear: '(?i)no blocking issues'
+          needs_person: '(?i)needs a person: (.+)'
+          commit: 'reviewed ([0-9a-f]{7,40})'
+      gate:
+        command: ["/usr/local/bin/pr-gate", "{pr}"]
+        timeout: 2m
+      hard_stops:
+        paths: ["**/iam/**", ".github/workflows/**"]
+        reasons: ['(?i)security']
+      daily_cap: 5
+  - name: plain
+    repo: https://github.com/alice/plain
+    identity: personal
+    brains: [cortex]

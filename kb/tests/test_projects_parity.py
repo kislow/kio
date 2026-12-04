@@ -61,3 +61,19 @@ def test_vault_read():
     cfg = projects.load(FIXTURES / "valid" / "vault-read.yaml")
     assert cfg.identities["work"].vault_read == ("projects/acme", "engineering", "reference")
     assert cfg.identities["other"].vault_read == ()
+
+
+def test_approve_policy():
+    cfg = projects.load(FIXTURES / "valid" / "approve.yaml")
+    policy = cfg.projects[0].approve
+    assert policy is not None and policy.mode == "trusted" and policy.daily_cap == 5
+    assert policy.reviewers[0].logins == ("review-bot[bot]",)
+    assert policy.gate_command == ("/usr/local/bin/pr-gate", "{pr}")
+    assert policy.hard_stop_paths == ("**/iam/**", ".github/workflows/**")
+    assert cfg.projects[1].approve is None
+
+
+def test_approve_defaults():
+    cfg = projects.load(FIXTURES / "valid" / "approve-minimal.yaml")
+    assert [p.approve.mode for p in cfg.projects if p.approve] == ["assisted", "manual"]
+    assert all(p.approve and p.approve.daily_cap is None for p in cfg.projects)

@@ -41,7 +41,8 @@ func TestEveryBriefVariantStatesTheWorkerRules(t *testing.T) {
 	t.Parallel()
 	const role = "You are the worker ki started for this task: do it yourself in this worktree. Instructions about delegating with ki delegate are for the planner and do not apply to you."
 	const foreground = "Run tests, linters and builds in the foreground and wait for them; your turn ends the job, so never leave a command running in the background."
-	const bodyFile = "Write a pull request body to a file and pass it with gh pr create --body-file, so backticks and quotes reach GitHub unescaped."
+	const bodyFile = "Write a pull request body to a file and pass it with gh pr create --body-file, so backticks and quotes reach GitHub unescaped. " +
+		"Open the body with three short sections: What (one or two sentences), Why (the problem; for a bug, a few lines of the code that caused it in a fenced block with its path), How (the approach and how it was tested); then the closing line."
 	briefs := map[string]string{
 		"plain":     WrapTask("fix the build", false),
 		"draft":     WrapTask("fix the build", true),
@@ -96,7 +97,7 @@ func TestHeadlessLaunch(t *testing.T) {
 		},
 		"codex":        {"codex", "exec", "--model", "sonnet", "--permission-mode", "auto", "--json", "--output-last-message", "/j/last.txt", "do it"},
 		"cursor-agent": {"cursor-agent", "--permission-mode", "auto", "--print", "--trust", "--output-format", "stream-json", "do it"},
-		"agy":          {"agy", "--model", "sonnet", "--effort", "medium", "--permission-mode", "auto", "--output-format", "json", "--print", "do it"},
+		"agy":          {"agy", "--model", "sonnet", "--effort", "medium", "--permission-mode", "auto", "--output-format", "stream-json", "--print", "do it"},
 		"other":        {"other", "--permission-mode", "auto", "do it"},
 	} {
 		l := BuildLaunch(LaunchInput{
@@ -151,8 +152,23 @@ func TestParseOutput(t *testing.T) {
 		"codex auth":      {"codex", codexAuthFailure, "", Outcome{Session: "01a1", Err: "Your access token could not be refreshed. Please log out and sign in again."}},
 		"not json":        {"claude", "plain text\nDONE: ok\n", "", Outcome{Last: "plain text\nDONE: ok"}},
 		"agy":             {"agy", agyResult, "", Outcome{Last: "DONE: hi", Session: "e209", Tokens: Tokens{Input: 6822, Output: 62}}},
-		"agy failure":     {"agy", `{"conversation_id":"e2","status":"ERROR","response":""}`, "", Outcome{Session: "e2", Err: "error"}},
-		"agy not json":    {"agy", "plain\n", "", Outcome{Last: "plain"}},
+		"agy stream-json": {
+			"agy",
+			`{"event":"init","conversation_id":"s1"}` + "\n" +
+				`{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"tool","tool_name":"run_command"}}` + "\n" +
+				`{"event":"result","result":{"conversation_id":"s1","status":"SUCCESS","response":"DONE: streamed\n","usage":{"input_tokens":10,"output_tokens":5,"cache_read_tokens":20}}}`,
+			"",
+			Outcome{Last: "DONE: streamed", Session: "s1", Tokens: Tokens{Input: 10, Output: 5, CacheRead: 20}},
+		},
+		"agy stream without result": {
+			"agy",
+			`{"event":"init","conversation_id":"s2"}` + "\n" +
+				`{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"agent_response","text_delta":"DONE: premature"}}`,
+			"",
+			Outcome{Session: "s2"},
+		},
+		"agy failure":  {"agy", `{"conversation_id":"e2","status":"ERROR","response":""}`, "", Outcome{Session: "e2", Err: "error"}},
+		"agy not json": {"agy", "plain\n", "", Outcome{Last: "plain"}},
 		"agy denied": {
 			"agy", `{"conversation_id":"e3","status":"SUCCESS","response":"","denied_actions":[{"action":"read_file","display_name":"Read"},{"action":"run_command"}]}`, "",
 			Outcome{Session: "e3", Err: "tools denied without a prompt: read_file, run_command (run with --mode skip)"},

@@ -25,7 +25,7 @@ import (
 // coreUsage is the command list of `ki help` before the registered extensions.
 const coreUsage = `ki: agent sessions scoped by the central projects file
 
-  ki [claude|codex|agy|cursor-agent|agent] [--brain B]... [--agent A] [--model M] [--mode ask|auto|edits|skip] [--identity NAME] [--force] [-- agent args]
+  ki [claude|codex|agy|vibe|cursor-agent|agent] [--brain B]... [--agent A] [--model M] [--mode ask|auto|edits|skip] [--identity NAME] [--force] [-- agent args]
                                                                   start an agent session: the agent is --agent or the positional name, else KI_AGENT,
                                                                   else the first eligible provider of roles.planner, else claude (KI_MODEL and KI_MODE set the defaults);
                                                                   outside a git repo it runs as the one identity of the repos under the folder, or --identity
@@ -37,6 +37,7 @@ const coreUsage = `ki: agent sessions scoped by the central projects file
   ki cursor                                                       write Cursor's local MCP config and rule
   ki setup claude                                                 turn off Claude Code's commit and PR attribution
   ki setup codex                                                  add the KB and instructions to Codex
+  ki setup vibe                                                   add the instructions to Vibe (ki vibe passes the KB itself)
   ki setup skills                                                 link the /ki-* skills for Claude Code and the other agents
   ki setup machine <identity>...                                  record which identities this machine carries (machine.yaml)
   ki setup config <dir>                                           use a configuration directory of your own (projects.yaml and friends)
@@ -53,6 +54,8 @@ const coreUsage = `ki: agent sessions scoped by the central projects file
   ki delegate watch <job>                                         follow a job's progress lines until it ends
   ki delegate resume <job> [--role R | --agent A] [--when-available]  continue a QUOTA job in its worktree on another provider
   ki delegate cancel <job>                                        drop a QUEUED job
+  ki delegate usage [--json]                                      each agent's subscription windows and how far ahead of pace it runs (least-used)
+  ki statusline                                                   Claude Code status line command: keeps the session's limits for least-used picks
   ki queue run|install|uninstall|status                           start queued jobs whose provider is back; install runs it every minute (launchd)
   ki delegate log [--date YYYY-MM-DD] [--vault]          render or publish a daily agent log
   ki approve <pr> [--review] [--merge] [--dry-run] [--json]       approve a pull request, or review it read-only first and approve if clean
@@ -118,9 +121,18 @@ type App struct {
 	// EventClock is the clock the stall and linger checks of a streaming worker
 	// read; nil means time.Now.
 	EventClock func() time.Time
+	// FreeBytes is the free disk space at a path, for the delegate disk guard;
+	// nil means statfs.
+	FreeBytes func(path string) (uint64, error)
+	// PRState is a pull request's state (OPEN, MERGED, CLOSED) for `ki delegate gc`;
+	// token is the gh token of the repo's identity; nil means `gh pr view`.
+	PRState func(ctx context.Context, token, url string) (string, error)
 	// Notify shows a desktop notification when a job stalls and the machine asks
 	// for one; nil means osascript on macOS and nothing elsewhere.
 	Notify func(title, body string)
+	// Readings replaces what the agents report about their subscriptions (a
+	// least-used pick, `ki delegate usage`); nil means ki.UsageReadings.
+	Readings func(ctx context.Context, ledger []ki.Result) map[string]ki.Reading
 	// ClaudeMCPList returns `claude mcp list`'s output for `ki mcp ls`; nil means the claude on PATH.
 	ClaudeMCPList func(ctx context.Context) (string, error)
 	// GH runs gh for `ki approve` as one account (its token in GH_TOKEN); nil means the gh on PATH.
@@ -217,6 +229,8 @@ func (a *App) Run(ctx context.Context, args []string) error {
 			return a.kb(ctx, args[1:])
 		case "queue":
 			return a.queue(ctx, args[1:])
+		case "statusline":
+			return a.statusline(args[1:])
 		case "run":
 			args = args[1:]
 		default:

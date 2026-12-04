@@ -1,6 +1,6 @@
 # ki delegate
 
-One task, run headless on one agent, in its own git worktree, answered with one status line. A planner session (Claude Code, Codex, Cursor or agy) runs it through its shell and reads the JSON back, so any agent can hand work to any other: the same token, brains, instructions and permission flags a `ki` session gets, with nothing interactive left in the loop.
+One task, run headless on one agent, in its own git worktree, answered with one status line. A planner session (Claude Code, Codex, Cursor, agy or Vibe) runs it through its shell and reads the JSON back, so any agent can hand work to any other: the same token, brains, instructions and permission flags a `ki` session gets, with nothing interactive left in the loop.
 
 ```mermaid
 flowchart LR
@@ -29,10 +29,12 @@ flowchart LR
 | `ki delegate ls [--all] [--json]` | Queued jobs first (status `QUEUED`, the role in the agent column, the reason and the expected start in the detail), then running jobs (status `RUNNING`, elapsed time in the age column, the worker's pid), then every job this machine ran, newest first: id, title, agent, model, status, repo, branch, issue, age, detail, and for a running job the age of its last event (`LAST`, red on a terminal once it passes the stall limit). The model is the one that ran ([below](#the-result)), `-` when nothing names one. The title comes from the job's record; an older job without one gets it from its `brief.md`, read-only ([below](#the-result)). [`ki approve`](ki-approve.md) runs appear here too, with the pull request in the issue column. Questions from [`ki ask`](ki-ask.md) and runs of [`ki skill run`](ki-skill.md) are left out; `--all` lists them too |
 | `ki delegate resume <job> [--role R \| --agent A] [--when-available]` | Continue a `QUOTA` (or `STALLED`, `FAILED`) job in its own worktree and branch on another provider, with the original brief and a handoff note ([below](#usage-limits-quota-and-resume)) |
 | `ki delegate cancel <job>` | Drop a `QUEUED` job that has not started |
+| `ki delegate gc [--dry-run] [--older-than DURATION] [--repo NAME\|PATH] [--json]` | Remove the worktree and local branch of every finished job whose work is on the remote ([below](#cleaning-up-worktrees)) |
 | `ki queue run` | Start the queued jobs whose role has a provider back, oldest first ([below](#the-queue-waiting-for-a-provider)) |
 | `ki queue install \| uninstall \| status [--json]` | Run `ki queue run` every minute from a launchd agent (macOS), remove it, or show it and the queued jobs |
 | `ki delegate watch <job>` | Print a job's log as progress lines and follow it until the job ends, then its final status line. Lines already in the log show `--:--` instead of a time |
 | `ki delegate health [--json]` | Each provider's recent outcomes, median duration and whether the next pick skips or demotes it ([below](#provider-health)) |
+| `ki delegate usage [--json]` | Each agent's subscription windows: used, elapsed, points ahead of pace, reset, the effective least-used score with its in-flight and failure penalties, and where the reading came from ([below](#least-used-the-subscription-with-the-most-room)) |
 | `ki delegate log [--date YYYY-MM-DD] [--vault]` | Render the day's ledger jobs; optionally write `agents/<date> Agent Log.md` to the vault |
 | `ki delegate help` | Usage |
 
@@ -46,9 +48,9 @@ Flags:
 | --- | --- |
 | `--project <name\|path>` | The checkout to run in, when you are not standing in it: a project name from `projects.yaml` found through `~/.config/ki/mecca.yaml` (`roots`, `checkouts`, as [ki mecca new](ki-mecca.md#finding-the-checkout) finds it), or a path. Without it the job uses the repo you are in; outside any repo it refuses and names this flag |
 | `--role judgement\|execution\|search\|writing` | Pick the worker from that role in `machine.yaml` (below). Exclusive with `--agent`; `--model` is refused with a role, the model belongs on the provider |
-| `--agent claude\|codex\|cursor-agent\|agy` | The worker, named outright. Each runs in its own non-interactive mode: `claude --print --output-format stream-json --verbose`, `codex exec --json --output-last-message <file>`, `cursor-agent --print --trust --output-format stream-json`, `agy --output-format json --print <brief>` (the Antigravity CLI: Gemini, Claude and GPT-OSS models behind one login). Any other agent is refused: ki would not know how to read its answer |
+| `--agent claude\|codex\|cursor-agent\|agy\|vibe` | The worker, named outright. Each runs in its own non-interactive mode: `claude --print --output-format stream-json --verbose`, `codex exec --json --output-last-message <file>`, `cursor-agent --print --trust --output-format stream-json`, `agy --output-format json --print <brief>` (the Antigravity CLI: Gemini, Claude and GPT-OSS models behind one login), `vibe --output streaming --trust --output-dir <job>/vibe -p <brief>` (Mistral's Vibe CLI, [below](#vibe-workers)). Any other agent is refused: ki would not know how to read its answer |
 | `--model M` | The worker's model, else `models.<class>.<agent>` from `machine.yaml` (and `effort.<class>` for Claude Code and agy), else the agent's default. The class is the role's, `execution` without one: a worker applies a described change. `KI_MODEL`, the session default, is not consulted |
-| `--mode auto\|edits\|skip` | [Permission mode](laptop-setup.md#permission-modes). Default `auto` (Claude Code, Codex and Cursor, which runs with `--sandbox enabled`; Codex's `auto` keeps its workspace-write sandbox and adds network access, so `gh` and `git push` do not wait on its automatic reviewer). The sandbox does not keep a worker out of the repository's shared .git directory: on 2026-10-26 a Cursor job wrote user.email and core.bare into the main checkout's .git/config and registered worktrees there (#287, #288). Until those land, prefer Claude for jobs that commit; agy has no `auto`, so it gets `edits` when `machine.yaml` defines `delegate.allow`, else `skip`. `--mode edits` without `delegate.allow` is refused. `ask` is refused: nobody is there to answer a prompt. `KI_MODE` is not consulted for the same reason |
+| `--mode auto\|edits\|skip` | [Permission mode](laptop-setup.md#permission-modes). Default `auto` (Claude Code, Codex, Vibe's `smart-approve` and Cursor, which runs with `--sandbox enabled`; Codex's `auto` keeps its workspace-write sandbox and adds network access, so `gh` and `git push` do not wait on its automatic reviewer). The sandbox does not keep a worker out of the repository's shared .git directory: on 2026-10-26 a Cursor job wrote user.email and core.bare into the main checkout's .git/config and registered worktrees there (#287, #288). Until those land, prefer Claude for jobs that commit; agy has no `auto`, so it gets `edits` when `machine.yaml` defines `delegate.allow`, else `skip`. `--mode edits` without `delegate.allow` is refused. `ask` is refused: nobody is there to answer a prompt. `KI_MODE` is not consulted for the same reason |
 | `--issue N` or `--issue owner/repo#N` | Claim that issue before the worker starts, and record it on the job. A bare number is an issue in the checkout's `origin`. See [Claiming an issue](#claiming-an-issue) |
 | `--title "<text>"` | The job's short title, shown in `ki delegate ls` and written to `result.json` and the ledger. Without it the title is the issue's title (`--issue` without `--task`), else the first sentence of the brief ([below](#the-result)) |
 | `--steal` | Take an issue that already has the `agent: working` label. Refused without `--issue` |
@@ -85,16 +87,18 @@ roles:
       - codex:gpt-5-mini
       - {agent: claude, model: sonnet, weight: 2, daily_jobs: 20}
       - agy:gemini-3.8-flash-low
+      - {agent: cursor-agent, enabled: false}
   writing:
     providers: [claude:haiku]
 ```
 
-A provider is `agent:model` (the model is optional: then `models.<class>.<agent>`, else the agent's default) or the long form with a round-robin `weight` (default 1) and a `daily_jobs` cap (default none). The strategy decides the order to try:
+A provider is `agent:model` (the model is optional: then `models.<class>.<agent>`, else the agent's default) or the long form with a round-robin `weight` (default 1), a `daily_jobs` cap (default none) and `enabled` (default true). A provider with `enabled: false` stays in the file, and `ki setup machine` writes it back, but a pick never tries it, it takes no round-robin turns and it is not printed as skipped; `ki delegate health`, `ki status` and `ki doctor` show it as disabled. Deleting the line turns it on. A role whose providers are all disabled is refused when the file is read, and a disabled agent is not checked for headless support, so one ki cannot run yet may be listed. The strategy decides the order to try:
 
 | Strategy | Order |
 | --- | --- |
 | `ordered` (default) | Always the first provider; the rest only as failover. For "cheapest first", sort the list by price |
 | `round-robin` | Turns, weighted: with weights 2 and 1 the first provider gets two jobs of every three. The turn is counted from the role's jobs in the ledger, plus the picks whose job is not recorded yet |
+| `least-used` | The subscription furthest under its pace first ([below](#least-used-the-subscription-with-the-most-room)); providers within a point of each other take weighted turns as in `round-robin` |
 
 Failover is part of every pick, whatever the strategy. A provider is skipped, and the reason printed on stderr, when:
 
@@ -116,6 +120,31 @@ Over-quota detection reads what the agent printed when the run failed, not the h
 When the output clearly says the provider is over a usage or rate limit (`quota`, `usage limit`, `hit your limit`, `limit reached`, `rate limit`, `RESOURCE_EXHAUSTED`, a 429) but gives no reset ki can read, the provider cools down for 60 minutes, so the next pick skips it. A CLI that dies on the limit before printing a result is read from the end of its job log. ki does not call any vendor to ask.
 
 Nothing in the pick touches the network: it reads the ledger, the reservations and the filesystem. If the first candidate exits without running the task, that attempt is recorded and the next candidate runs in the same worktree. A worker that ran, whatever it returned, is never re-run on another provider by itself; `ki delegate resume` does it when asked. With no candidate left, `ki delegate` exits with `role execution: no provider available` and nothing is recorded, unless the job may wait: then it is queued.
+
+### Least-used: the subscription with the most room
+
+`least-used` reads what each agent reports about its own subscription before a pick, and ranks the providers by **points ahead of pace**: the percent of a limit window used minus the percent of that window gone, on the worst current window. 40% of a week used half way through is -10 (room to spare); 40% used a fifth of the way through is +20 (burning too fast). A window past its reset says nothing about now and is left out; an agent with no reading counts as 0, on pace. The lowest score goes first, scores are rounded to whole points, and equal ones take the `round-robin` turns, weights included. Skips, the breaker and demotion apply as for any strategy. Each pick prints the scores on stderr:
+
+```text
+ki: role execution: least-used claude:sonnet +3 (+3 pace), codex -2 (-12 pace, +10 in flight (1)), vibe -26 (-26 pace) (points ahead of pace, plus in-flight jobs and recent failures)
+```
+
+Pace alone cannot spread a burst: no reading moves until a job has run, so ten launches in a row would all see the same lowest score. The score a pick ranks by is therefore the **effective score**, pace plus two penalties, all in the same points:
+
+| Part | Points | Lapses |
+| --- | --- | --- |
+| In-flight jobs | +10 for each job picked on the provider whose result is not in the ledger yet (the reservation every pick takes, so jobs of other roles and of a parallel burst count too) | when the job ends and is recorded; a reservation older than 6 hours is ignored |
+| Recent failures | +15 for each `FAILED` or `LAUNCH_FAILED` job that has just ended, halving every 30 minutes, at most +45 in all, over the provider's jobs in the last 4 hours | a job on it ending `PR` or `DONE` clears them; 4 hours passing |
+
+A provider that ran out of credits is not penalised but excluded: a `QUOTA` job sets its reset (the one in the output, else 60 minutes) and the provider is skipped until then, as for any strategy. The penalties only reorder providers that are still eligible, so a failing provider moves down the list without being dropped, and still runs when nothing else can.
+
+| Agent | Windows | Read from |
+| --- | --- | --- |
+| Claude Code | `five_hour`, `seven_day` | the `rate_limit_event` in each headless job's stream (kept in the job's `limits`), and `ki statusline` for interactive sessions; the newest per window wins |
+| Codex | `five_hour`, `weekly` | `rate_limits` in the newest session logs under `$CODEX_HOME/sessions` (default `~/.codex`), interactive sessions included |
+| Vibe | `monthly` | Mistral's billing API (`/v1/billing/budget`), asked through Vibe's own Python and login, so no key passes through ki; cached 10 minutes in `jobs/limits/vibe.json` |
+
+A reader that fails (no agent, no network, a Vibe that moved its module) gives no reading, never an error. `ki statusline` is Claude Code's status line command (`"statusLine": {"type": "command", "command": "ki statusline"}` in `~/.claude/settings.json`): it keeps the session's `rate_limits` in `jobs/limits/claude.json` and prints nothing, so interactive use counts as well as delegated jobs. `daily_jobs` still caps a provider under any strategy, for pay-per-token providers; a subscription is better left to `least-used`.
 
 ## The queue: waiting for a provider
 
@@ -139,6 +168,27 @@ delegate:
 ```
 
 The pick and the start are separate, so the started job picks again; if the provider went away in between it goes back to waiting with its original queue time. A job that cannot start for another reason (an unknown flag, a refused claim) is recorded `FAILED` with `queued job could not start: ...` and leaves the queue. A `ki queue start` that dies is noticed at the next pass: its job goes back to waiting, or leaves the queue when its job folder already has a result. All of this runs under `jobs/queue.lock`, so two passes, a cancel and a starting job never interleave. `ki delegate cancel <job>` drops a job that has not started; a started one is refused, it is `RUNNING` in `ls`.
+
+## Cleaning up worktrees
+
+A job's worktree stays after its PR merges, and a Flutter one holds gigabytes of build output. `ki delegate gc` removes the worktree (`git worktree remove --force`) and the local branch of each job that ended `PR`, `DONE`, `FAILED`, `LOST`, `STALLED` or `QUOTA` when its work is safe on the remote:
+
+- the PR is merged or closed (asked from GitHub with `gh pr view`, as the gh account of the repo's identity in `projects.yaml`; a repo that file does not list is read as gh's active account, and an identity with no gh token keeps the worktree, naming the identity), or the job has no PR and its branch is on `origin`;
+- nothing is unpushed (`origin/<branch>..HEAD` is empty; a merged PR whose branch the remote deleted counts as pushed);
+- no tracked file is modified and no new file is untracked. Ignored files (build output) are not work, and the `ios/` and `macos/` plugin registrants, `Generated.xcconfig`, `flutter_export_environment.sh` and `ephemeral/` files a build rewrites are ignored too.
+
+`gc` runs `git fetch --prune origin` once per repository before judging, so a branch deleted on the remote (a closed PR) is not taken for pushed from a stale tracking ref; `--dry-run` fetches too, and a repository whose fetch fails keeps all its worktrees (`cannot fetch origin`).
+
+A job that ended `QUOTA` or `STALLED` can still be continued with `ki delegate resume`, which reuses its worktree, so `gc` keeps it until it ended longer ago than `--older-than` (a Go duration, default `24h`; `0` turns the wait off). The option applies to those two states only; the others follow the rules above at once.
+
+Everything else stays, with the reason in the `REASON` column: an open PR, unpushed commits, uncommitted files, a `BLOCKED` job, a PR whose state cannot be read. A worktree that a `RUNNING` job uses is never removed, so a `--here` job running inside another job's worktree protects it; the checkout of a `--here` job itself is never a candidate, only the `<repo>-worktrees/<job>` folders ki made. `--dry-run` prints the same table with the size of each worktree and `would remove`; `--repo` limits it to one repository (folder name or path); `--json` prints the rows.
+
+A job also refuses to start when the disk under the repository has less free than `delegate.min_free_gb` (default 2), instead of dying mid-run; the message points at `ki delegate gc`.
+
+```yaml
+delegate:
+  min_free_gb: 15      # refuse a job under 15 GB free
+```
 
 Something has to run the queue with no session open. `ki queue install` writes `~/Library/LaunchAgents/local.ki.queue.plist`: `ki queue run` at load and every 60 seconds, the PATH and `KI_HOME`, `KI_CONFIG_DIR`, `KI_AGENT` of the installing shell (launchd starts agents with a bare environment, and the workers must be found), `AbandonProcessGroup` so started jobs outlive the pass, and its output in `jobs/queue.log`. Run it again after a PATH change. `ki queue status` says whether it is loaded and lists the queued jobs; `ki queue uninstall` removes it. On Linux run `ki queue run` every minute from cron or a systemd timer.
 
@@ -173,9 +223,28 @@ An entry is a binary (`git`) or a binary and one subcommand (`git status`): lett
 | --- | --- |
 | agy | `--mode accept-edits`; the allow-list goes into agy's own settings (below) |
 | Claude Code | `--permission-mode acceptEdits` and one `--allowedTools=Bash(<entry>:*)` per entry |
+| Vibe | `--agent accept-edits`, and the allow-list as `VIBE_TOOLS={"bash":{"allowlist":[...]}}` in the worker's environment ([below](#vibe-workers)) |
 | Codex, Cursor | none: ki refuses, as for any mode an agent lacks |
 
 agy reads command rules only from `~/.gemini/antigravity-cli/settings.json` (`permissions.allow`, rules like `command(git)` or `command(git status)`), so before it starts agy in edits mode ki adds `command(<entry>)` for every entry that is missing and prints `ki: added N command rules to agy settings: git, go` when it added any. It only adds: existing rules keep their order, the `deny` and `ask` lists and every other key (`colorScheme`, `trustedWorkspaces`, ...) stay, and the file is replaced atomically with mode 0600. A settings file that is not valid JSON stops the job and is left as it is. ki never writes `command(*)`. `KI_AGY_SETTINGS` points ki at another file (the tests use it).
+
+### Vibe workers
+
+Vibe (Mistral's `vibe` CLI, 3.1) runs headless with `--output streaming`: one JSON entry per line (`message`, `effect` for a tool call, `callback` for an approval request, `reasoning`), which gives the progress lines and keeps the stall timer fed. `--output-dir <job>/vibe` makes it write `export.json`, where ki reads the tokens and `cost_usd`, and its error when the stream named none. The KB and vault servers and the commit signature come through the same `VIBE_*` variables as a `ki vibe` session ([decision](../decisions/2026-11-12-vibe-sessions.md)); the instructions go in front of the brief, as for Codex.
+
+| Mode | Vibe profile |
+| --- | --- |
+| `auto` (default) | `--agent smart-approve`: a model approves or refuses each call the bash allow-list leaves open. Commands on `delegate.allow` are on that list, so they run without being classified |
+| `edits` | `--agent accept-edits`; file edits go through and the shell runs only the allow-list |
+| `skip` | `--agent auto-approve` |
+
+In `auto` mode the worker's list also has `rm`, `mv`, `cp`, `mkdir` and `touch`, so the classifier does not judge the file moves a change needs; Vibe checks those commands' paths against the workspace and still refuses one outside it (checked by hand on vibe 3.1.0: `rm` of a file in the workspace ran, `rm` of a file outside it was refused). In `auto` and `edits` the worker's bash allow-list is the user's own (`tools.bash.allowlist` in `$VIBE_HOME/config.toml`, else `~/.vibe/config.toml`; Vibe's built-in list when the file sets none) with `delegate.allow` added, passed as `VIBE_TOOLS` for that process. Vibe replaces the configured list with one from `VIBE_TOOLS` rather than adding to it, so ki puts the user's list in again; a `config.toml` that does not parse stops the job before it starts. Checked by hand on vibe 3.1.0: under smart-approve, `cd repo && git push origin HEAD:main && rm scratch.txt` was refused three times without the list and ran with `git` and `rm` on it; with only `gh` on the list, `cat` was refused. Two real jobs on 2026-11-14 and 2026-11-15 pushed their branch and then had `gh pr create` refused as "high-risk" before `gh` was on the list.
+
+Headless Vibe cannot ask, so a call it may not make fails with `tool_denied`, and Vibe still ends with `outcome: finished`, exit 0 and usually a `DONE:` line. What ki does with a refusal depends on the mode:
+
+- `edits`: the brief told the worker that a refused command ends the job, so ki records it `FAILED` whatever the final line says, naming the refused commands (add them under `delegate.allow`, or run with `--mode auto`). A final `PR:` line is the exception: the PR exists.
+- `auto`: a refusal is smart-approve's answer to one call, and the worker goes on, as under Claude Code's or Codex's own classifier. The worker's status line decides and the job's `note` names the refused calls. The classifier sometimes judges code rather than risk: on 2026-11-15 it refused 3 of about 60 edits in one job ("could introduce security risks", "would cause a syntax error") and an `rm` of two files in another; both workers finished and pushed, and both jobs were `FAILED` before this rule.
+- `ask`: any refusal fails the job; run with `--mode skip` or `auto`. `ki mecca new <job>` resumes a Vibe job with `--resume <session>`. `ki ask` and `ki skill run` do not run Vibe yet: their read-only setup needs Vibe's MCP tool permissions.
 
 A Cursor worker in `auto` mode runs inside Cursor's sandbox, which refuses every host not allowed (ki, not the worker, [pushes and opens its PR](#sandboxed-workers-ki-publishes); the policy file stays for any `gh` read the worker makes), so `gh` would fail with `api.github.com is blocked in this sandbox` and nobody is there to approve the prompt. Before it starts, ki writes `.cursor/sandbox.json` into the worktree with `networkPolicy.allow: ["api.github.com"]` (`gh` needs no other host), adds the path to the repo's `info/exclude` so it never reaches a commit, and leaves a `.cursor/sandbox.json` the repo already has untouched. The sandbox stays on and `--force` is never added.
 
@@ -233,7 +302,7 @@ Every worker that commits gets a `commit-msg` and a `pre-push` hook, written int
 
 ## Progress while a job runs
 
-Claude Code, Cursor and Codex print one JSON event per line while they work, and ki reads them as they arrive (agy prints its single JSON object at the end, so it has no stream). Every event is appended to `output.log` at once, and ki prints one progress line to stderr per tool call or assistant message; thinking, tool results and bookkeeping events print nothing:
+Claude Code, Cursor, Codex and Vibe print one JSON event per line while they work, and ki reads them as they arrive (agy prints its single JSON object at the end, so it has no stream). Every event is appended to `output.log` at once, and ki prints one progress line to stderr per tool call or assistant message; thinking, tool results and bookkeeping events print nothing:
 
 ```text
 ki: 00:07 claude  message: Reading a.txt now.
@@ -274,12 +343,12 @@ The existing breaker for `LAUNCH_FAILED` is unchanged and per agent.
 `ki delegate health [--json]` shows what the pick sees: one row per provider the machine's roles list, plus any agent the ledger saw in the last seven days that no role covers.
 
 ```text
-PROVIDER       JOBS  PR  DONE  BLOCKED  FAILED  STALLED  QUOTA  LAUNCH_FAILED  MEDIAN   NEXT PICK
-agent          6     1   2     0        1       2        0      0              12:40    skipped: stalled 3m ago, cooling down for 30m
-claude:sonnet  9     7   1     0        0       0        1      0              08:15    ok
+PROVIDER       JOBS  PR  DONE  BLOCKED  FAILED  STALLED  QUOTA  LAUNCH_FAILED  MEDIAN  SCORE                                          NEXT PICK
+agent          6     1   2     0        1       2        0      0              12:40   +25 (+10 in flight (1), +15 recent failures (1))  skipped: stalled 3m ago, cooling down for 30m
+claude:sonnet  9     7   1     0        0       0        1      0              08:15   +3 (+3 pace)                                       ok
 ```
 
-The counts cover the provider's latest 20 jobs; the median is of those that ran (not `LAUNCH_FAILED`). `NEXT PICK` is `ok`, `skipped: <reason>` or `demoted: <reason>`, and the same strings are `skip` and `demoted` in `--json`. `ki doctor` prints one line, `delegate health`, naming the providers that are skipped or demoted, or how many there are when none is.
+The counts cover the provider's latest 20 jobs; the median is of those that ran (not `LAUNCH_FAILED`). `SCORE` is the provider's effective least-used score and what it is made of (the same parts as in [least-used](#least-used-the-subscription-with-the-most-room); `load` and `score_reason` in `--json`), shown for every strategy so a pick can be explained. `NEXT PICK` is `ok`, `skipped: <reason>` or `demoted: <reason>`, and the same strings are `skip` and `demoted` in `--json`. `ki doctor` prints one line, `delegate health`, naming the providers that are skipped or demoted, or how many there are when none is.
 
 ## The result
 
@@ -315,7 +384,7 @@ The counts cover the provider's latest 20 jobs; the median is of those that ran 
 
 `last_event_at` and `stall_s` are there for the agents that stream; `timed_out` appears (as `true`) on a job killed at `--timeout`, and `tail` on one that stalled, timed out or ended `QUOTA`; `commits` and `diff_stat` on a `QUOTA` job (the ledger leaves these three out). `resumed_from` names the job a resume continues, `queued` is when a job that waited in the queue was queued, and `start_after` is a `QUEUED` job's expected start. `model_requested` is the model ki passed to the agent, `""` when it passed none. `model` is the model that ran: the one the agent reports in its own output when it does (Claude Code's result event, the model under `modelUsage` that the init event named, else the one that wrote the most; Cursor's init event, such as `Auto Balance` when it chose for itself), else `model_requested`, else `auto` for a Cursor job, since Cursor then picks its own. It is empty only when nothing was passed and the agent reported nothing (Codex and agy do not report one). Daily caps count jobs by `model_requested`, the model the provider names; ledger lines written before the split hold only `model`, which is read as the requested one.
 
-`session` is the vendor's own id (Claude Code's `session_id`, Codex's thread id, Cursor's chat id, agy's conversation id), kept so a blocked job can be resumed later. `tokens` is what the agents report in common; `cost_usd` is Claude Code only. Two more statuses from ki: `FAILED` carries agy's non-`SUCCESS` status word as its detail. `last` is the worker's whole final message.
+`session` is the vendor's own id (Claude Code's `session_id`, Codex's thread id, Cursor's chat id, agy's conversation id, Vibe's `sessionId`), kept so a blocked job can be resumed later. `tokens` is what the agents report in common; `cost_usd` is Claude Code's and Vibe's. Two more statuses from ki: `FAILED` carries agy's non-`SUCCESS` status word as its detail. `last` is the worker's whole final message.
 
 ## Where things go
 

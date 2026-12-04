@@ -154,14 +154,14 @@ func TestDelegateRefusesABadStall(t *testing.T) {
 	}
 }
 
-func TestDelegateAgyIsNeverStalled(t *testing.T) {
+func TestDelegateAgyStreamsAndCanStall(t *testing.T) {
 	d := newDelegateEnv(t)
-	d.worker["RESULT"], d.worker["SLEEP"] = `{"conversation_id":"e2","status":"SUCCESS","response":"DONE: hi"}`, "0.6"
+	d.worker["RESULT"], d.worker["SLEEP"] = `{"event":"result","result":{"conversation_id":"e2","status":"SUCCESS","response":"DONE: hi"}}`, "0.6"
 	if err := d.delegate("--task", "t", "--force", "--agent", "agy", "--mode", "skip", "--stall", "100ms", "--json"); err != nil {
 		t.Fatal(err)
 	}
-	if r := d.result(t); r.Status != ki.JobDone || r.LastEventAt != nil || r.StallS != 0 {
-		t.Fatalf("agy prints once at the end, so there is nothing to stall on: %+v", r)
+	if r := d.result(t); r.Status != ki.JobStalled || r.LastEventAt == nil || r.StallS == 0 {
+		t.Fatalf("agy streams events and must stall when silent: %+v", r)
 	}
 }
 

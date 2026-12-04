@@ -47,6 +47,8 @@ func TestLeakMatch(t *testing.T) {
 		{name: "vendor address only", text: coAuthoredBy + "Bot <bot@eng.anthropic.com>", host: host, want: coAuthoredBy + "Bot <bot@eng.anthropic.com>"},
 		{name: "gemini trailer", text: coAuthoredBy + "Gemini <g@example.com>", host: host, want: coAuthoredBy + "Gemini <g@example.com>"},
 		{name: "copilot trailer", text: coAuthoredBy + "Copilot <c@example.com>", host: host, want: coAuthoredBy + "Copilot <c@example.com>"},
+		{name: "vibe trailer", text: "fix: x\n\n" + coAuthoredBy + "Mistral Vibe <vibe@mistral.ai>", host: host, want: coAuthoredBy + "Mistral Vibe <vibe@mistral.ai>"},
+		{name: "mistral address", text: coAuthoredBy + "Bot <bot@mistral.ai>", host: host, want: coAuthoredBy + "Bot <bot@mistral.ai>"},
 		{name: "agy trailer", text: coAuthoredBy + "agy <a@example.com>", host: host, want: coAuthoredBy + "agy <a@example.com>"},
 		{name: "human trailer", text: "fix: x\n\n" + coAuthoredBy + "Alice <alice@example.com>", host: host},
 		{name: "human with lookalike domain", text: coAuthoredBy + "Bob <bob@notcursor.com>", host: host},

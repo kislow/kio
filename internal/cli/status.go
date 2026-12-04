@@ -40,7 +40,7 @@ func (a *App) status(ctx context.Context, args []string) error {
 			"knowledge_base":      nilIfEmpty(a.mcpURL(h)), "projects": s.Projects,
 			"project": nil, "brains": s.Brains, "sensitive": s.Sensitive, "board": nilIfEmpty(s.Board),
 			"identity": nil, "identity_ok": s.Folder || ki.IdentityProblem(s, email) == "", "vault_dir": nilIfEmpty(a.Getenv("KI_VAULT")), "vault_writable": a.vaultIsClone(ctx),
-			"unmapped": s.Unmapped && !s.Folder, "mode": nilIfEmpty(string(mode)),
+			"unmapped": s.Unmapped && !s.Folder, "owner_inferred": s.OwnerInferred, "mode": nilIfEmpty(string(mode)),
 			"folder": s.Folder, "folder_identities": nil,
 		}
 		if len(h.mixed) > 0 {
@@ -65,8 +65,11 @@ func (a *App) status(ctx context.Context, args []string) error {
 	fmt.Fprintf(a.Stdout, "repo:      %s\n", orDefault(h.root, "<not in a git repo>"))
 	fmt.Fprintf(a.Stdout, "projects:  %s\n", orDefault(strings.Join(s.Projects, ", "), "<not in projects.yaml>"))
 	brains := strings.Join(s.Brains, ", ")
-	if s.Unmapped && !s.Folder {
+	switch {
+	case s.Unmapped && !s.Folder:
 		brains += " (unmapped repo: ki needs --force here)"
+	case s.OwnerInferred:
+		brains += " (repo not in projects.yaml: cortex only)"
 	}
 	fmt.Fprintf(a.Stdout, "brains:    %s\n", brains)
 	fmt.Fprintf(a.Stdout, "sensitive: %v\n", s.Sensitive)
@@ -89,7 +92,11 @@ func (a *App) status(ctx context.Context, args []string) error {
 		if ki.IdentityProblem(s, email) != "" {
 			state = "MISMATCH"
 		}
-		fmt.Fprintf(a.Stdout, "identity:  %s (%s, %s)\n", s.Identity.Name, s.Identity.GitHubUser, s.Identity.Email)
+		from := ""
+		if s.OwnerInferred {
+			from = " from the repo's owner"
+		}
+		fmt.Fprintf(a.Stdout, "identity:  %s (%s, %s)%s\n", s.Identity.Name, s.Identity.GitHubUser, s.Identity.Email, from)
 		fmt.Fprintf(a.Stdout, "git email: %s  %s\n", orDefault(email, "<unset>"), state)
 	}
 	return nil

@@ -85,7 +85,9 @@ type prepared struct {
 	tokenPath string
 	gh        string
 	mcpPath   string
-	url       string
+	// mcp is mcpPath's content, for Vibe, which takes its servers from the environment.
+	mcp ki.MCPConfig
+	url string
 	// instructions is the file Claude Code appends to its system prompt, "" for none.
 	instructions string
 	// instructionsText is the same text for agents that take it in the prompt, "" for none.
@@ -160,7 +162,7 @@ func (a *App) prepare(ctx context.Context, ra ki.RunArgs) (*prepared, error) {
 	if err := ki.WritePrivate(mcpPath, cfg); err != nil {
 		return nil, fmt.Errorf("writing MCP config: %w", err)
 	}
-	p := &prepared{here: h, session: s, machine: m, token: token, tokenPath: tokenPath, gh: gh, mcpPath: mcpPath, url: url}
+	p := &prepared{here: h, session: s, machine: m, token: token, tokenPath: tokenPath, gh: gh, mcpPath: mcpPath, mcp: cfg, url: url}
 	if err := a.useInstructions(p); err != nil {
 		return nil, err
 	}
@@ -170,7 +172,7 @@ func (a *App) prepare(ctx context.Context, ra ki.RunArgs) (*prepared, error) {
 func (p *prepared) launchInput(ra ki.RunArgs, model string, modeArgs []string) ki.LaunchInput {
 	return ki.LaunchInput{
 		Agent: ra.Agent, AgentArgs: ra.AgentArgs, Session: p.session, Token: p.token, MCPURL: p.url,
-		MCPConfigPath: p.mcpPath, InstructionsPath: p.instructions, GHToken: p.gh,
+		MCPConfigPath: p.mcpPath, MCP: p.mcp, InstructionsPath: p.instructions, GHToken: p.gh,
 		Model: model, ModeArgs: modeArgs,
 	}
 }

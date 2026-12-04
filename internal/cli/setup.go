@@ -17,6 +17,11 @@ func (a *App) codexHome() string {
 	return orDefault(a.Getenv("CODEX_HOME"), filepath.Join(a.home(), ".codex"))
 }
 
+// vibeHome is Vibe's configuration directory: $VIBE_HOME, else ~/.vibe.
+func (a *App) vibeHome() string {
+	return orDefault(a.Getenv("VIBE_HOME"), filepath.Join(a.home(), ".vibe"))
+}
+
 func (a *App) claudeSettingsPath() string {
 	return filepath.Join(a.claudeDir(), "settings.json")
 }
@@ -37,10 +42,12 @@ func (a *App) setup(ctx context.Context, args []string) error {
 		return a.setupClaude()
 	case "codex":
 		return a.setupCodex(ctx)
+	case "vibe":
+		return a.setupVibe(ctx)
 	case "skills":
 		return a.setupSkills()
 	default:
-		return fail("usage: ki setup claude|codex|skills|machine <identity>...|config <dir>   (Cursor is set up per repo with `ki cursor`)")
+		return fail("usage: ki setup claude|codex|vibe|skills|machine <identity>...|config <dir>   (Cursor is set up per repo with `ki cursor`)")
 	}
 }
 
@@ -123,6 +130,36 @@ func (a *App) setupCodex(ctx context.Context) error {
 		fmt.Fprintln(a.Stdout, "warning: AGENTS.override.md exists, so Codex ignores AGENTS.md; move the ki block into it")
 	}
 	fmt.Fprintln(a.Stdout, "start Codex with `ki --agent codex` so it gets this repo's token and brains")
+	return nil
+}
+
+// setupVibe puts the agent instructions in a managed block of Vibe's
+// user-level AGENTS.md, which Vibe adds to every session's prompt. The MCP
+// servers and the attribution setting need no file: `ki vibe` passes them as
+// VIBE_* variables for the session (ki.VibeEnv).
+func (a *App) setupVibe(ctx context.Context) error {
+	here, err := a.current(ctx, nil)
+	if err != nil {
+		return err
+	}
+	instructions, err := here.instructionsText()
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(a.vibeHome(), "AGENTS.md")
+	current, err := readOptional(path)
+	if err != nil {
+		return err
+	}
+	updated, err := ki.UpsertBlock(current, instructions, ki.MarkdownComment(), "")
+	if err != nil {
+		return fail("%s: %v", path, err)
+	}
+	if err := writeFile(path, updated, 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.Stdout, "updated %s (agent instructions)\n", path)
+	fmt.Fprintln(a.Stdout, "start Vibe with `ki vibe` so it gets this repo's token, brains and MCP servers")
 	return nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // MeccaSession is the tmux session that holds one window per agent session.
@@ -37,7 +38,9 @@ type MeccaNewArgs struct {
 
 // ParseMeccaNew parses `ki mecca new <project|path> [flags] [-- agent args]`.
 // Unlike `ki` itself, unknown flags are errors: they would otherwise reach the
-// agent inside a window where the mistake is easy to miss.
+// agent inside a window where the mistake is easy to miss. An empty
+// defaultAgent leaves the agent unset for the caller to resolve, and with it
+// the check of --mode against that agent (see Validate).
 func ParseMeccaNew(args []string, defaultAgent string) (MeccaNewArgs, error) {
 	r := MeccaNewArgs{Agent: defaultAgent}
 	values := map[string]*string{"--agent": &r.Agent, "--task": &r.Task, "--mode": &r.Mode, "--name": &r.Name, "--model": &r.Model}
@@ -75,22 +78,24 @@ func ParseMeccaNew(args []string, defaultAgent string) (MeccaNewArgs, error) {
 			return r, fmt.Errorf("%w: unexpected argument %q", ErrMeccaArgs, a)
 		}
 	}
-	return r, r.validate()
+	return r, r.Validate()
 }
 
-func (r MeccaNewArgs) validate() error {
+// Validate checks the arguments as a whole. An unset agent is accepted, and
+// --mode is then only checked for being a mode, until the agent is known.
+func (r MeccaNewArgs) Validate() error {
 	var problems []string
 	if r.Target == "" {
 		problems = append(problems, "missing project name or path")
 	}
-	if r.Agent == "" || strings.ContainsAny(r.Agent, " \t\n") {
+	if strings.ContainsAny(r.Agent, " \t\n") {
 		problems = append(problems, fmt.Sprintf("invalid agent %q", r.Agent))
 	}
 	if r.Mode != "" {
 		// The window's ki checks this again; checking here keeps a typo from
 		// opening a window that only shows the refusal.
 		m, err := ParseMode(r.Mode)
-		if err == nil {
+		if err == nil && r.Agent != "" {
 			_, _, err = ModeArgs(r.Agent, m, r.AgentArgs)
 		}
 		if err != nil {
@@ -220,19 +225,35 @@ var listFields = []string{
 	OptMode, OptDir, OptCreated, "window_activity", "pane_dead", "pane_dead_status",
 }
 
-// ListFormat is the -F format for `tmux list-windows`, one tab-separated field
-// per listFields entry.
+// ListSep separates the fields of a list-windows line. It is printable 7-bit
+// ASCII because tmux rewrites control characters such as tab to "_" when the
+// locale is unset (launchd, env -i).
+const ListSep = "|~|"
+
+// ListFormat is the -F format for `tmux list-windows`, one ListSep-separated
+// field per listFields entry.
 var ListFormat = func() string {
 	parts := make([]string, len(listFields))
 	for i, f := range listFields {
 		parts[i] = "#{" + f + "}"
 	}
-	return strings.Join(parts, "\t")
+	return strings.Join(parts, ListSep)
 }()
 
 // CleanOption makes a value safe to store in a window option and read back
-// through ListFormat: tabs and newlines would split the record.
+// through ListFormat: ListSep and newlines would split the record, and tmux
+// rewrites control characters, so every control character becomes a space and
+// ListSep is removed.
 func CleanOption(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	for strings.Contains(s, ListSep) {
+		s = strings.ReplaceAll(s, ListSep, " ")
+	}
 	return strings.Join(strings.Fields(s), " ")
 }
 
@@ -243,7 +264,7 @@ func ParseWindows(out string) ([]Window, error) {
 		if line == "" {
 			continue
 		}
-		f := strings.Split(line, "\t")
+		f := strings.Split(line, ListSep)
 		if len(f) != len(listFields) {
 			return nil, fmt.Errorf("unexpected tmux list-windows line %q", line)
 		}

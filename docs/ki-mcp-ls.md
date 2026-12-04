@@ -55,7 +55,7 @@ Servers `claude mcp list` prints are named by prefix: `claude.ai ` is a connecto
       "transport": "http",
       "target": "kb.example",
       "status": "unknown",
-      "brains": ["app", "voice"]
+      "brains": ["app", "acme"]
     }
   ],
   "errors": [

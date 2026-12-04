@@ -39,7 +39,7 @@ Every bullet traces to at least one item in the report. Refer to work by repo an
 
 ## 4. Voice
 
-Write it as the user would post it in Slack.
+Write it as the user would post it in Slack. When `~/.config/ki/voice.md` exists, read it first; where it disagrees with the rules below, it wins. Skip silently when it does not exist.
 
 - Concise: one line per bullet, the outcome first. Cut every word that carries no weight.
 - Mechanism over opinion: name the resource, route, service or failure, not "worked on auth".

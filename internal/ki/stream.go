@@ -10,10 +10,10 @@ import (
 )
 
 // Streams reports whether the agent prints one JSON event per line while it
-// works. agy prints a single object at the end, so it has nothing to follow.
+// works.
 func Streams(agent string) bool {
 	switch filepath.Base(agent) {
-	case "claude", "codex", "cursor-agent", "agent":
+	case "claude", "codex", "cursor-agent", "agent", "agy", "vibe":
 		return true
 	}
 	return false
@@ -33,8 +33,18 @@ func Clock(d time.Duration) string {
 // bookkeeping events give nothing.
 func Progress(line []byte) []string {
 	var ev struct {
-		Type    string `json:"type"`
-		Subtype string `json:"subtype"`
+		Type       string `json:"type"`
+		Subtype    string `json:"subtype"`
+		Event      string `json:"event"`
+		StepUpdate *struct {
+			State    string `json:"state"`
+			StepType string `json:"step_type"`
+			ToolName string `json:"tool_name"`
+			ToolInfo *struct {
+				Name       string         `json:"name"`
+				Parameters map[string]any `json:"parameters"`
+			} `json:"tool_info"`
+		} `json:"step_update"`
 		Message struct {
 			Content []block `json:"content"`
 		} `json:"message"`
@@ -51,7 +61,25 @@ func Progress(line []byte) []string {
 	if json.Unmarshal(line, &ev) != nil {
 		return nil
 	}
+	if ev.Event == "step_update" && ev.StepUpdate != nil {
+		if ev.StepUpdate.StepType == "tool" && ev.StepUpdate.State == "ACTIVE" {
+			name := ev.StepUpdate.ToolName
+			var params map[string]any
+			if ev.StepUpdate.ToolInfo != nil {
+				if name == "" {
+					name = ev.StepUpdate.ToolInfo.Name
+				}
+				params = ev.StepUpdate.ToolInfo.Parameters
+			}
+			if name != "" {
+				return []string{toolLine(name, params)}
+			}
+		}
+		return nil
+	}
 	switch ev.Type {
+	case "effect", "message": // Vibe
+		return vibeProgress(line)
 	case "assistant":
 		return blockLines(ev.Message.Content)
 	case "tool_call":
@@ -112,7 +140,10 @@ func blockLines(blocks []block) []string {
 }
 
 // targetKeys are the tool arguments that say what a call acts on, best first.
-var targetKeys = []string{"file_path", "path", "command", "globPattern", "pattern", "query", "url", "description"}
+var targetKeys = []string{
+	"file_path", "path", "Path", "TargetFile", "command", "CommandLine",
+	"globPattern", "pattern", "Pattern", "query", "Query", "url", "description",
+}
 
 func toolLine(name string, args map[string]any) string {
 	line := strings.ToLower(name)

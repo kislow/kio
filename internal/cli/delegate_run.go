@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,7 +74,9 @@ func (a *App) attempt(ctx context.Context, p *prepared, da delegateArgs, prov ki
 	}
 	var identity commitIdentity
 	var userBefore localUser
-	if !da.readOnly && p.here.root != "" {
+	// A read-only worker (a review, or a skill run without tools) commits nothing, so the commit identity does not matter.
+	readOnly := da.readOnly || wm.readOnly
+	if !readOnly && p.here.root != "" {
 		if identity, err = resolveCommitIdentity(ctx, p); err != nil {
 			r.Status, r.Detail = ki.JobFailed, err.Error()
 			return r, a.record(jobDir, r)
@@ -103,7 +106,7 @@ func (a *App) attempt(ctx context.Context, p *prepared, da delegateArgs, prov ki
 			return r, fmt.Errorf("writing the task: %w", err)
 		}
 	}
-	in.Headless = &ki.Headless{Task: brief, LastMessage: filepath.Join(jobDir, "last.txt"), Instructions: p.instructionsText}
+	in.Headless = &ki.Headless{Task: brief, LastMessage: filepath.Join(jobDir, "last.txt"), Instructions: p.instructionsText, RunDir: jobDir}
 	launch := ki.BuildLaunch(in)
 	if da.kind == "" && da.setup == nil {
 		launch.Env[ki.JobEnv] = r.ID
@@ -122,6 +125,17 @@ func (a *App) attempt(ctx context.Context, p *prepared, da delegateArgs, prov ki
 		if err := a.ensureAgyAllow(allow); err != nil {
 			return r, err
 		}
+	}
+	if agent == "vibe" && (wm.edits() || wm.ran() == ki.ModeAuto) {
+		user, err := ki.VibeUserAllow(ki.VibeConfigFile(a.Getenv("VIBE_HOME"), a.home()))
+		if err != nil {
+			return r, fail("%v", err)
+		}
+		list := allow
+		if wm.ran() == ki.ModeAuto {
+			list = append(slices.Clone(allow), ki.VibeWorkspaceFileCommands...)
+		}
+		launch.Env["VIBE_TOOLS"] = ki.VibeAllowTools(user, list)
 	}
 	if agent == "agent" || agent == "cursor-agent" {
 		if wm.ran() == ki.ModeAuto {
@@ -151,15 +165,16 @@ func (a *App) attempt(ctx context.Context, p *prepared, da delegateArgs, prov ki
 		run.events.onEvent = beat.beat
 	}
 	stdout, exit, runErr := a.runWorker(ctx, run)
-	restored := !da.readOnly && p.here.root != "" && restoreLocalUser(context.WithoutCancel(ctx), p.here.root, userBefore)
+	restored := !readOnly && p.here.root != "" && restoreLocalUser(context.WithoutCancel(ctx), p.here.root, userBefore)
 	last, _ := readOptional(in.Headless.LastMessage)
 	out := ki.ParseOutput(agent, wm.ran(), stdout, last)
+	ki.AddRunRecord(agent, jobDir, &out)
 	if out.QuotaFor == 0 && out.Err == "" && out.Last == "" && exit != 0 {
 		// The CLI died without a result: a limit message goes to stderr, which only the log holds.
 		out.QuotaFor = ki.QuotaFromText(logTail(run.logPath), time.Now())
 	}
 	r.DurationS = time.Since(r.Started).Seconds()
-	r.Session, r.Tokens, r.CostUSD, r.Exit, r.Last = out.Session, out.Tokens, out.CostUSD, exit, out.Last
+	r.Session, r.Tokens, r.CostUSD, r.Exit, r.Last, r.Limits = out.Session, out.Tokens, out.CostUSD, exit, out.Last, out.Limits
 	r.Model = ki.ResolvedModel(agent, model, out.Model)
 	if out.QuotaFor > 0 {
 		until := time.Now().Add(out.QuotaFor)
@@ -177,6 +192,9 @@ func (a *App) attempt(ctx context.Context, p *prepared, da delegateArgs, prov ki
 		}
 	} else if commits {
 		a.guardPushed(ctx, p, &r, dir, branch)
+	}
+	if out.Note != "" {
+		r.Note = strings.TrimPrefix(r.Note+"; "+out.Note, "; ")
 	}
 	if commits {
 		a.recordBranch(ctx, p, &r, dir)

@@ -31,7 +31,7 @@ flowchart TB
         end
         subgraph hns["namespace: harness (default-deny)"]
             worker["kb-worker<br/>Graphiti ingest"]
-            fdb[("FalkorDB 6.0.3<br/>one graph per brain:<br/>cortex, brain-voice, brain-acme, ...<br/>brain-security, brain-client, brain-client-*")]
+            fdb[("FalkorDB 6.0.3<br/>one graph per brain:<br/>cortex, brain-acme, ...<br/>brain-harness, brain-security, brain-acme-security, brain-client, brain-client-*")]
             emb["embeddings<br/>bge-small on TEI"]
             query["kb-query<br/>hybrid search"]
             mcp["ki-mcp<br/>tokens, scope, context packs"]
@@ -170,14 +170,14 @@ A **brain** is one FalkorDB graph: a scope of knowledge. Brains are cheap, so ea
 ```mermaid
 flowchart LR
     subgraph fdb["FalkorDB (namespace harness)"]
-        cortex["cortex<br/>shared practice, this harness"]
-        voice["brain-voice<br/>posts, reviews, tone"]
+        cortex["cortex<br/>shared engineering practice"]
+        har["brain-harness<br/>this harness, own infrastructure"]
         proj["brain-acme, ...<br/>one per active project or employer"]
-        sec["brain-security<br/>findings, incidents, fixes"]
+        sec["brain-security, brain-acme-security<br/>findings, incidents, fixes, per owner"]
         tes["brain-client<br/>shared client design, controls"]
         cli["brain-client-acme, ...<br/>one per client, sensitive when one goes in"]
     end
-    proj & sec -. "links by canonical name" .-> cortex
+    proj & sec & har -. "links by canonical name" .-> cortex
     tes & cli -. "links by canonical name" .-> cortex
 ```
 

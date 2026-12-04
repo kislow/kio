@@ -157,3 +157,47 @@ func TestParseErrorsMentionProject(t *testing.T) {
 		t.Fatalf("error should name the project: %v", err)
 	}
 }
+
+func TestIngestOutsideBrains(t *testing.T) {
+	cfg, err := Load(filepath.Join(fixtures, "valid", "ingest-outside-brains.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.Projects[0]
+	if len(p.Brains) != 2 || p.Brains[0] != "cortex" || p.Brains[1] != "voice" {
+		t.Fatalf("read scope must stay the brains list, got %v", p.Brains)
+	}
+	if brain, ok := p.BrainFor("work/a.md"); !ok || brain != "acme" {
+		t.Fatalf("want ingest into acme, got %q %v", brain, ok)
+	}
+}
+
+func TestApprovePolicy(t *testing.T) {
+	cfg, err := Load(filepath.Join(fixtures, "valid", "approve.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.Projects[0].Approve
+	if p == nil || p.Mode != "trusted" || len(p.Reviewers) != 1 || p.Reviewers[0].Logins[0] != "review-bot[bot]" ||
+		p.Gate == nil || p.Gate.Command[0] != "/usr/local/bin/pr-gate" || p.Cap() != 5 || len(p.HardStops.Paths) != 2 {
+		t.Fatalf("approve policy: %+v", p)
+	}
+	if cfg.Projects[1].Approve != nil {
+		t.Fatalf("a project without approve: must have no policy, got %+v", cfg.Projects[1].Approve)
+	}
+}
+
+func TestApprovePolicyDefaults(t *testing.T) {
+	cfg, err := Load(filepath.Join(fixtures, "valid", "approve-minimal.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range cfg.Projects {
+		if p.Approve == nil || p.Approve.Cap() != 10 {
+			t.Fatalf("%s: %+v", p.Name, p.Approve)
+		}
+	}
+	if cfg.Projects[1].Approve.Mode != "" {
+		t.Fatalf("an empty block leaves the mode to default to manual, got %q", cfg.Projects[1].Approve.Mode)
+	}
+}

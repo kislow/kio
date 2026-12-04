@@ -14,13 +14,15 @@ import (
 )
 
 const delegateUsage = `usage: ki delegate (--task "<brief>" | --issue N | --issue owner/repo#N) [--project NAME|PATH]
-                   [--role execution|writing|search|judgement | --agent claude|codex|cursor-agent|agy] [--model M]
+                   [--role execution|writing|search|judgement | --agent claude|codex|cursor-agent|agy|vibe] [--model M]
                    [--mode auto|edits|skip] [--brain B]... [--title "<text>"] [--here] [--draft] [--timeout 30m] [--stall 15m] [--steal]
                    [--when-available] [--force] [--json] [--quiet] [-- agent args]
        ki delegate resume <job> [--role R | --agent A] [--model M] [--when-available] [--force] [--json] [--quiet] ...
        ki delegate cancel <job>
+       ki delegate gc [--dry-run] [--older-than DURATION] [--repo NAME|PATH] [--json]
        ki delegate ls [--json]
        ki delegate health [--json]
+       ki delegate usage [--json]
        ki delegate watch <job>
        ki delegate log [--date YYYY-MM-DD] [--vault]
 
@@ -65,6 +67,13 @@ A worker that stops on a usage limit after it started ends QUOTA, with its workt
 stat and last progress lines kept. ki delegate resume <job> continues it in the same worktree on
 another provider (the role's pick, which skips the one over quota, or --agent) with the original
 brief and a handoff note; --when-available queues the resume.
+
+gc removes the worktree and local branch of every job that ended (PR, DONE, FAILED, LOST, STALLED, QUOTA)
+whose work is on the remote: its PR is merged or closed, or the branch is fully pushed, with no unpushed
+commits and no uncommitted files besides generated churn. It keeps anything else and prints why, with each
+worktree's size, and never touches one a RUNNING job uses (--here included). It fetches origin first, so
+a branch the remote deleted is not taken for pushed. --dry-run fetches too and only lists. A job
+is refused when the disk has less free than delegate.min_free_gb (default 2).
 
 Every job has a short title for ki delegate ls: --title, else the issue's title (--issue without
 --task), else the first sentence of the brief.
@@ -321,7 +330,13 @@ func (a *App) delegate(ctx context.Context, args []string) error {
 		return a.delegateGuard(args[1:])
 	}
 	if len(args) > 0 && args[0] == "health" {
-		return a.delegateHealth(args[1:])
+		return a.delegateHealth(ctx, args[1:])
+	}
+	if len(args) > 0 && args[0] == "usage" {
+		return a.delegateUsage(ctx, args[1:])
+	}
+	if len(args) > 0 && args[0] == "gc" {
+		return a.delegateGC(ctx, args[1:])
 	}
 	if len(args) > 0 && args[0] == "cancel" {
 		return a.delegateCancel(ctx, args[1:])
@@ -367,6 +382,9 @@ func (a *App) delegateTask(ctx context.Context, args []string, queued *ki.QueueE
 	role, try, err := a.providers(ctx, da, p.machine, id)
 	if err != nil {
 		return a.queueOrRefuse(ctx, err, da, p, id, args)
+	}
+	if err := a.checkDisk(p.here.root, p.machine); err != nil {
+		return err
 	}
 	branch := ""
 	if da.Here {
@@ -468,7 +486,7 @@ func (a *App) providers(ctx context.Context, da delegateArgs, m *ki.Machine, id 
 	}
 	if role == "" {
 		if !ki.HeadlessSupported(da.Agent) {
-			return "", nil, fail("ki does not know how to run %s headless; use claude, codex, cursor-agent or agy", da.Agent)
+			return "", nil, fail("ki does not know how to run %s headless; use claude, codex, cursor-agent, agy or vibe", da.Agent)
 		}
 		return "", []ki.Provider{{Agent: da.Agent, Model: da.Model}}, nil
 	}
@@ -485,12 +503,22 @@ func (a *App) providers(ctx context.Context, da delegateArgs, m *ki.Machine, id 
 	if !ok {
 		return "", nil, fail("role %q is not in %s (defined: %s)", role, a.short(a.machinePath()), orDefault(strings.Join(m.RoleNames(), ", "), "none"))
 	}
-	for _, p := range r.Providers {
+	for _, p := range ki.Enabled(r.Providers) {
 		if !ki.HeadlessSupported(p.Agent) {
 			return "", nil, fail("roles.%s lists %s, which ki cannot run headless", role, p.Agent)
 		}
 	}
-	try, skipped, err := ki.PickAndReserve(ctx, a.jobsDir(), ki.PickInput{Role: role, R: r, Now: a.now(), Installed: installed}, id, ki.PickLockWait)
+	in := ki.PickInput{Role: role, R: r, Now: a.now(), Installed: installed}
+	if r.Strategy == ki.StrategyLeastUsed {
+		// Read before the pick lock: Vibe's budget may take a network call.
+		in.Scores = ki.Scores(a.usageReadings(ctx, in.Now), in.Now)
+		// Display only: the pick below reads the ledger again under its lock.
+		if seen, err := a.loadInput(nil, in.Now); err == nil {
+			seen.Scores = in.Scores
+			printScores(a.Stderr, role, r, seen)
+		}
+	}
+	try, skipped, err := ki.PickAndReserve(ctx, a.jobsDir(), in, id, ki.PickLockWait)
 	if err != nil {
 		return "", nil, fmt.Errorf("picking a provider for role %s: %w", role, err)
 	}

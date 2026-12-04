@@ -24,14 +24,15 @@ func (e MixedIdentitiesError) Error() string {
 // the origin remotes of the git repos directly under it. Mapped repos of one
 // identity give that identity and the union of their projects' brains,
 // sensitive ones included exactly as Resolve does for one repo; repos that are
-// not in projects.yaml are ignored; none mapped gives a cortex-only session
-// with no identity. Several identities are a MixedIdentitiesError.
+// not in projects.yaml are ignored, even when their owner gives an identity;
+// none mapped gives a cortex-only session with no identity. Several
+// identities are a MixedIdentitiesError.
 func ResolveFolder(cfg *projects.Config, remotes, extra []string) (Session, error) {
 	s := Session{Folder: true}
 	var identities []string
 	for _, remote := range remotes {
 		r := Resolve(cfg, remote, nil)
-		if r.Unmapped {
+		if r.Unmapped || r.OwnerInferred {
 			continue
 		}
 		if !slices.Contains(identities, r.Identity.Name) {

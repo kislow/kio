@@ -49,7 +49,8 @@ const WorkerRole = "You are the worker ki started for this task: do it yourself 
 // habits that decide whether the job ends cleanly.
 const workerRules = WorkerRole + " " +
 	"Run tests, linters and builds in the foreground and wait for them; your turn ends the job, so never leave a command running in the background. " +
-	"Write a pull request body to a file and pass it with gh pr create --body-file, so backticks and quotes reach GitHub unescaped."
+	"Write a pull request body to a file and pass it with gh pr create --body-file, so backticks and quotes reach GitHub unescaped. " +
+	"Open the body with three short sections: What (one or two sentences), Why (the problem; for a bug, a few lines of the code that caused it in a fenced block with its path), How (the approach and how it was tested); then the closing line."
 
 // DefaultStall is how long a streaming worker may stay silent before ki ends
 // it, unless --stall or delegate.stall in machine.yaml says otherwise.
@@ -190,15 +191,18 @@ const noStatusLine = "no status line in the final message"
 type Headless struct {
 	Task        string
 	LastMessage string
-	// Instructions go in front of the task for Codex and Cursor, which take no
-	// system-prompt file; Claude Code gets them as a flag, agy gets none.
+	// Instructions go in front of the task for Codex, Cursor, agy and Vibe,
+	// which take no system-prompt file; Claude Code gets them as a flag.
 	Instructions string
+	// RunDir is the job folder, where an agent that writes a run record of its
+	// own (Vibe's export.json) puts it; empty writes none.
+	RunDir string
 }
 
 // HeadlessSupported reports whether ki knows the agent's non-interactive flags.
 func HeadlessSupported(agent string) bool {
 	switch filepath.Base(agent) {
-	case "claude", "codex", "cursor-agent", "agent", "agy":
+	case "claude", "codex", "cursor-agent", "agent", "agy", "vibe":
 		return true
 	}
 	return false
@@ -215,7 +219,14 @@ func headlessArgs(agent string, h *Headless) []string {
 		return []string{"--print", "--trust", "--output-format", "stream-json", PromptInstructions(h.Instructions, h.Task)}
 	case "agy":
 		// --print takes the prompt as its value, so it goes last with the task after it.
-		return []string{"--output-format", "json", "--print", h.Task}
+		return []string{"--output-format", "stream-json", "--print", PromptInstructions(h.Instructions, h.Task)}
+	case "vibe":
+		// A fresh worktree is not a trusted folder; --trust keeps Vibe from asking.
+		args := []string{"--output", "streaming", "--trust"}
+		if h.RunDir != "" {
+			args = append(args, "--output-dir", VibeRunDir(h.RunDir))
+		}
+		return append(args, "-p", PromptInstructions(h.Instructions, h.Task))
 	}
 	return []string{h.Task}
 }
@@ -239,6 +250,11 @@ type Outcome struct {
 	Err string
 	// QuotaFor is how long the provider reported it will remain over quota.
 	QuotaFor time.Duration
+	// Limits are the subscription windows the stream reported (Claude Code).
+	Limits []LimitWindow
+	// Note is what the planner should know about a run that did not fail it:
+	// the calls Vibe's classifier refused in auto mode.
+	Note string
 }
 
 // ParseOutput reads the agent's stdout in the format headlessArgs asked for.
@@ -251,9 +267,14 @@ func ParseOutput(agent string, m Mode, stdout []byte, lastMessage string) Outcom
 		o = parseCodex(stdout)
 	case "agy":
 		o = parseAgy(stdout, m)
+	case "vibe":
+		o = parseVibe(stdout, m)
 	default:
 		o = parseResultObject(stdout)
 		o.Model = streamModel(stdout)
+		if filepath.Base(agent) == "claude" {
+			o.Limits = claudeStreamLimits(stdout)
+		}
 	}
 	if lastMessage = strings.TrimSpace(lastMessage); lastMessage != "" {
 		o.Last = lastMessage
@@ -372,26 +393,66 @@ func parseCodex(stdout []byte) Outcome {
 	return o
 }
 
-// parseAgy reads agy's print-mode object: a conversation id, a status word,
-// the response and token counts. In edits mode a refused command means the
-// allow-list was too short, and the error says where it lives.
+type agyResponse struct {
+	Conversation string `json:"conversation_id"`
+	Status       string `json:"status"`
+	Response     string `json:"response"`
+	ShortError   string `json:"short_error"`
+	Error        string `json:"error"`
+	Usage        struct {
+		Input     int `json:"input_tokens"`
+		Output    int `json:"output_tokens"`
+		CacheRead int `json:"cache_read_tokens"`
+	} `json:"usage"`
+	Denied []struct {
+		Action string `json:"action"`
+	} `json:"denied_actions"`
+}
+
+// parseAgy reads agy's print-mode output — either its NDJSON stream-json
+// events (init/step_update/result) or a single json object — extracting the
+// conversation id, status, response, token counts and any denied actions.
+// In edits mode a refused command means the allow-list was too short, and the
+// error says where it lives.
 func parseAgy(stdout []byte, m Mode) Outcome {
-	var r struct {
-		Conversation string `json:"conversation_id"`
-		Status       string `json:"status"`
-		Response     string `json:"response"`
-		ShortError   string `json:"short_error"`
-		Error        string `json:"error"`
-		Usage        struct {
-			Input     int `json:"input_tokens"`
-			Output    int `json:"output_tokens"`
-			CacheRead int `json:"cache_read_tokens"`
-		} `json:"usage"`
-		Denied []struct {
-			Action string `json:"action"`
-		} `json:"denied_actions"`
+	var (
+		r           agyResponse
+		foundResult bool
+		sawEvents   bool
+		initSession string
+	)
+	sc := bufio.NewScanner(bytes.NewReader(stdout))
+	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 || line[0] != '{' {
+			continue
+		}
+		var ev struct {
+			Event        string       `json:"event"`
+			Conversation string       `json:"conversation_id"`
+			Result       *agyResponse `json:"result"`
+		}
+		if json.Unmarshal(line, &ev) != nil || ev.Event == "" {
+			continue
+		}
+		sawEvents = true
+		if ev.Conversation != "" && initSession == "" {
+			initSession = ev.Conversation
+		}
+		if ev.Event == "result" && ev.Result != nil {
+			r = *ev.Result
+			foundResult = true
+		}
 	}
-	if json.Unmarshal(bytes.TrimSpace(stdout), &r) != nil {
+	if sawEvents {
+		if !foundResult {
+			return Outcome{Session: initSession}
+		}
+		if r.Conversation == "" {
+			r.Conversation = initSession
+		}
+	} else if json.Unmarshal(bytes.TrimSpace(stdout), &r) != nil {
 		return Outcome{Last: strings.TrimSpace(string(stdout))}
 	}
 	o := Outcome{Last: strings.TrimSpace(r.Response), Session: r.Conversation, Tokens: Tokens{Input: r.Usage.Input, Output: r.Usage.Output, CacheRead: r.Usage.CacheRead}}
@@ -439,7 +500,7 @@ func ResumeArgs(agent, session string) []string {
 		return nil
 	}
 	switch filepath.Base(agent) {
-	case "claude", "cursor-agent", "agent":
+	case "claude", "cursor-agent", "agent", "vibe":
 		return []string{"--resume", session}
 	case "codex":
 		return []string{"resume", session}

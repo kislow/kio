@@ -49,7 +49,10 @@ type Result struct {
 	QuotaUntil *time.Time `json:"quota_until,omitempty"`
 	Tokens     Tokens     `json:"tokens"`
 	CostUSD    float64    `json:"cost_usd,omitempty"`
-	Exit       int        `json:"exit"`
+	// Limits are the subscription windows the agent reported during the job
+	// (Claude Code's rate_limit_event), which a least-used pick reads.
+	Limits []LimitWindow `json:"limits,omitempty"`
+	Exit   int           `json:"exit"`
 	// Pid is the worker while the job is RUNNING; the final result.json leaves it out.
 	Pid int `json:"pid,omitempty"`
 	// KiPid is the ki process that owns the job while it is RUNNING. The worker's

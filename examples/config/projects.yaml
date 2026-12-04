@@ -1,4 +1,4 @@
-# Example configuration: one person, one repo, two brains. Validate with
+# Example configuration: one person, one repo, one brain. Validate with
 #   ki validate examples/config/projects.yaml
 sensitive_brains: []
 
@@ -13,14 +13,13 @@ projects:
   - name: notes
     repo: https://github.com/your-github-user/notes
     identity: me
-    brains: [cortex, voice]
+    brains: [cortex]
     ingest:
       - { path: engineering/, brain: cortex }
-      - { path: writing/, brain: voice }
 
 # A workspace is a view over projects, brains, and vault folders already
 # described here. Its brains must occur in its listed projects (cortex is
-# implicit); voice and security are not workspace brains.
+# implicit); security is not a workspace brain.
 # workspaces:
 #   - name: work
 #     title: Demo

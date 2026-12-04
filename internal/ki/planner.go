@@ -128,7 +128,7 @@ func (s SessionAgent) Model(flag, envModel string, m *Machine) string {
 // shorthandAgents are the agents `ki <agent>` names positionally. cursor is
 // not one: `ki cursor` writes Cursor's MCP config. agent is the binary name of
 // Cursor's CLI, the same vendor as cursor-agent.
-var shorthandAgents = []string{"claude", "codex", "agy", "cursor-agent", "agent"}
+var shorthandAgents = []string{"claude", "codex", "agy", "vibe", "cursor-agent", "agent"}
 
 // ShorthandAgents lists the names `ki <agent>` accepts.
 func ShorthandAgents() []string { return slices.Clone(shorthandAgents) }

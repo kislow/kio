@@ -24,6 +24,8 @@ const (
 	ApproveChanges   = "CHANGES"
 	ApproveRefused   = "REFUSED"
 	ApproveDryRun    = "DRY_RUN"
+	// ApproveReported is a manual-mode run: the decision was reported, nothing approved.
+	ApproveReported = "REPORTED"
 )
 
 // PRRef is a pull request: owner/repo#N.
@@ -279,7 +281,7 @@ func SecuritySurface(diff string) string {
 
 // tooling matches words that would tell a reader an agent harness wrote the
 // text: the tool, its jobs, worktrees and the agents it starts.
-var tooling = regexp.MustCompile(`(?i)\bki\b|\bki-[a-z]|j-\d{8}-\d{6}-(?:[0-9a-f]{4}){1,2}|\bworktrees?\b|\b(claude|codex|cursor-agent|agy)\b|\.config/ki`)
+var tooling = regexp.MustCompile(`(?i)\bki\b|\bki-[a-z]|j-\d{8}-\d{6}-(?:[0-9a-f]{4}){1,2}|\bworktrees?\b|\b(claude|codex|cursor-agent|agy|vibe)\b|\.config/ki`)
 
 // ScrubTooling drops the lines of text that mention the tooling or one of
 // terms (a host name, a worktree path), so nothing posted to GitHub names

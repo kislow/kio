@@ -1,0 +1,9 @@
+identities:
+  personal: {github_user: alice, email: me@example.com, credential: personal, ingest: true}
+projects:
+  - name: app
+    repo: https://github.com/alice/app
+    identity: personal
+    brains: [cortex]
+    approve:
+      reviewers: [{name: bot, logins: [bot], clear: '(', needs_person: b, commit: '(c)'}]

@@ -23,7 +23,8 @@ const (
 
 func (r Result) hung() bool { return r.Status == JobStalled || r.TimedOut }
 
-func (r Result) ended() time.Time {
+// Ended is when the job stopped: its start plus how long it ran.
+func (r Result) Ended() time.Time {
 	return r.Started.Add(time.Duration(r.DurationS * float64(time.Second)))
 }
 
@@ -41,7 +42,7 @@ func (in PickInput) cooldown(p Provider) (reason string, until time.Time, hung b
 		if !ranOn(r, p) || r.Status == JobLaunchFailed {
 			continue
 		}
-		since := in.Now.Sub(r.ended())
+		since := in.Now.Sub(r.Ended())
 		if !r.hung() || since >= HangCooldown {
 			return "", time.Time{}, false
 		}
@@ -49,7 +50,7 @@ func (in PickInput) cooldown(p Provider) (reason string, until time.Time, hung b
 		if r.Status != JobStalled {
 			what = "timed out"
 		}
-		return fmt.Sprintf("%s %s ago, cooling down for %s", what, Age(since), Age(HangCooldown)), r.ended().Add(HangCooldown), true
+		return fmt.Sprintf("%s %s ago, cooling down for %s", what, Age(since), Age(HangCooldown)), r.Ended().Add(HangCooldown), true
 	}
 	return "", time.Time{}, false
 }
@@ -63,7 +64,7 @@ func (in PickInput) demoted(p Provider) (string, bool) {
 		if !ranOn(r, p) || r.Status == JobLaunchFailed {
 			continue
 		}
-		if in.Now.Sub(r.ended()) > DemoteWindow || r.Status == JobPR || r.Status == JobDone {
+		if in.Now.Sub(r.Ended()) > DemoteWindow || r.Status == JobPR || r.Status == JobDone {
 			break
 		}
 		if r.hung() {
@@ -86,6 +87,10 @@ type ProviderHealth struct {
 	MedianS float64 `json:"median_s"`
 	Skip    string  `json:"skip,omitempty"`
 	Demoted string  `json:"demoted,omitempty"`
+	// Load is the provider's least-used score: pace, jobs in flight and
+	// recent failures. Reason spells it out.
+	Load   Load   `json:"load"`
+	Reason string `json:"score_reason"`
 }
 
 // HealthProviders lists the providers worth reporting on: those the roles
@@ -141,6 +146,8 @@ func Health(in PickInput, providers []Provider) []ProviderHealth {
 		h.MedianS = median(ran)
 		h.Skip = in.skip(p)
 		h.Demoted, _ = in.demoted(p)
+		h.Load = in.Load(p)
+		h.Reason = h.Load.Reason()
 		out = append(out, h)
 	}
 	return out

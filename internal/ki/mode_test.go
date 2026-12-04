@@ -101,7 +101,7 @@ func TestSupportsMode(t *testing.T) {
 		{"claude", ModeAuto, true},
 		{"claude", ModeEdits, true},
 		{"agy", ModeEdits, true},
-		{"agy", ModeAuto, false},
+		{"agy", ModeAuto, true},
 		{"codex", ModeEdits, false},
 		{"codex", ModeAuto, true},
 		{"cursor-agent", ModeEdits, false},
@@ -144,7 +144,7 @@ func TestLaunchArgvPerMode(t *testing.T) {
 		{"cursor-agent", ModeSkip, []string{"cursor-agent", "--force", "hi"}, nil},
 		{"/usr/local/bin/agent", ModeSkip, []string{"/usr/local/bin/agent", "--force", "hi"}, nil},
 		{"agy", ModeAsk, []string{"agy", "hi"}, nil},
-		{"agy", ModeAuto, nil, ErrModeUnsupported},
+		{"agy", ModeAuto, []string{"agy", "--sandbox", "--dangerously-skip-permissions", "hi"}, nil},
 		{"agy", ModeSkip, []string{"agy", "--dangerously-skip-permissions", "hi"}, nil},
 		{"aider", ModeAsk, []string{"aider", "hi"}, nil},
 		{"aider", ModeAuto, nil, ErrModeUnsupported},
@@ -203,8 +203,8 @@ func TestUnsupportedModeNamesTheAlternatives(t *testing.T) {
 	if err == nil || err.Error() != "mode not supported: cursor-agent has no edits mode; use ask, auto or skip" {
 		t.Fatalf("got %v", err)
 	}
-	_, _, err = ModeArgs("agy", ModeAuto, nil)
-	if err == nil || err.Error() != "mode not supported: agy has no auto mode; use ask, edits or skip" {
+	_, _, err = ModeArgs("codex", ModeEdits, nil)
+	if err == nil || err.Error() != "mode not supported: codex has no edits mode; use ask, auto or skip" {
 		t.Fatalf("got %v", err)
 	}
 }

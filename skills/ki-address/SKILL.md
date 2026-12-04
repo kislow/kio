@@ -131,7 +131,7 @@ left <path>:<line> <thread url>
   <the draft reply: one paragraph>
 ```
 
-The draft reply is indented by two spaces and is one paragraph, written as the author of the pull request would say it to the reviewer: the reason a comment is declined, the question or decision a left thread needs. The `pushed` line from step 5 comes after the thread lines. The last line is one of:
+When `~/.config/ki/voice.md` exists, read it before writing any draft reply; where it disagrees with the rules here, it wins. Skip silently when it does not exist. The draft reply is indented by two spaces and is one paragraph, written as the author of the pull request would say it to the reviewer: the reason a comment is declined, the question or decision a left thread needs. The `pushed` line from step 5 comes after the thread lines. The last line is one of:
 
 ```text
 DONE: fixed N, declined M, left K

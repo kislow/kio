@@ -319,6 +319,9 @@ func TestMachineStallSettings(t *testing.T) {
 	if m := load("identities: [personal]\ndelegate:\n  allow: [git]\n"); m.StallLimit() != 15*time.Minute || m.NotifyStall() {
 		t.Fatalf("defaults: %v %v", m.StallLimit(), m.NotifyStall())
 	}
+	if none.MinFreeGB() != DefaultMinFreeGB || load("identities: [personal]\ndelegate:\n  min_free_gb: 9\n").MinFreeGB() != 9 {
+		t.Fatal("min_free_gb defaults to 2 and reads the file's value")
+	}
 	m := load("identities: [personal]\ndelegate:\n  allow: [git]\n  stall: 20m\n  notify_stall: true\n")
 	if m.StallLimit() != 20*time.Minute || !m.NotifyStall() {
 		t.Fatalf("stall %v notify %v", m.StallLimit(), m.NotifyStall())
@@ -328,9 +331,10 @@ func TestMachineStallSettings(t *testing.T) {
 		"without it":          {Stall: 45 * time.Second},
 		"notify only":         {NotifyStall: true},
 		"queue":               {Queue: true, QueueParallel: 3},
+		"disk":                {MinFreeGB: 10},
 	} {
 		got := load(RenderMachine(Machine{Identities: []string{"personal"}, Delegate: d})).Delegate
-		if got.Stall != d.Stall || got.NotifyStall != d.NotifyStall || !slices.Equal(got.Allow, d.Allow) || got.Queue != d.Queue || got.QueueParallel != d.QueueParallel {
+		if got.Stall != d.Stall || got.NotifyStall != d.NotifyStall || !slices.Equal(got.Allow, d.Allow) || got.Queue != d.Queue || got.QueueParallel != d.QueueParallel || got.MinFreeGB != d.MinFreeGB {
 			t.Fatalf("%s: rendered and read back %+v, want %+v", name, got, d)
 		}
 	}

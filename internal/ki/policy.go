@@ -1,7 +1,9 @@
 package ki
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -11,25 +13,31 @@ import (
 
 // A role is a class of work with a list of providers that may run it, so a
 // planner names the work (`ki delegate --role execution`) and the machine
-// decides which vendor gets it. Only two strategies exist: ordered keeps
-// the first provider busy and the rest as failover; round-robin takes turns,
-// weighted. Failover is not a strategy: every pick skips a provider that is
-// missing, over quota, recently failed to launch, or over its daily cap.
+// decides which vendor gets it. Three strategies exist: ordered keeps the
+// first provider busy and the rest as failover; round-robin takes turns,
+// weighted; least-used goes to the subscription furthest under its pace, with
+// round-robin turns between equals. Failover is not a strategy: every pick skips a provider that is
+// missing, over quota, recently failed to launch, or over its daily cap. A
+// provider written with `enabled: false` stays in the file but is never
+// picked and takes no turns.
 const (
 	StrategyOrdered    = "ordered"
 	StrategyRoundRobin = "round-robin"
+	StrategyLeastUsed  = "least-used"
 )
 
 // BreakerCooldown is how long a provider is skipped after a LAUNCH_FAILED.
 const BreakerCooldown = 10 * time.Minute
 
 // Provider is one entry of a role: an agent, optionally its model, its share
-// of round-robin turns and a cap on jobs per day (0 is none).
+// of round-robin turns, a cap on jobs per day (0 is none) and whether it is
+// switched off. Disabled is the negative so a Provider literal is enabled.
 type Provider struct {
 	Agent     string
 	Model     string
 	Weight    int
 	DailyJobs int
+	Disabled  bool
 }
 
 // Name is the agent and model as written in machine.yaml: codex:gpt-5-mini.
@@ -52,12 +60,13 @@ type rawRole struct {
 }
 
 // rawProvider accepts the short form `agent:model` and the long form
-// {agent, model, weight, daily_jobs}.
+// {agent, model, weight, daily_jobs, enabled}; enabled defaults to true.
 type rawProvider struct {
 	Agent     string `yaml:"agent"`
 	Model     string `yaml:"model"`
 	Weight    int    `yaml:"weight"`
 	DailyJobs int    `yaml:"daily_jobs"`
+	Enabled   *bool  `yaml:"enabled"`
 }
 
 func (p *rawProvider) UnmarshalYAML(data []byte) error {
@@ -69,7 +78,7 @@ func (p *rawProvider) UnmarshalYAML(data []byte) error {
 	type long rawProvider // no UnmarshalYAML, so no recursion
 	var l long
 	if err := yaml.UnmarshalWithOptions(data, &l, yaml.Strict()); err != nil {
-		return fmt.Errorf("a provider is `agent:model` or {agent, model, weight, daily_jobs}: %w", err)
+		return fmt.Errorf("a provider is `agent:model` or {agent, model, weight, daily_jobs, enabled}: %w", err)
 	}
 	*p = rawProvider(l)
 	return nil
@@ -89,16 +98,17 @@ func parseRoles(path string, raw map[string]rawRole) (map[string]Role, error) {
 		switch r.Strategy {
 		case "":
 			r.Strategy = StrategyOrdered
-		case StrategyOrdered, StrategyRoundRobin:
+		case StrategyOrdered, StrategyRoundRobin, StrategyLeastUsed:
 		default:
-			return nil, fmt.Errorf("%s: roles.%s.strategy: %q is not ordered or round-robin", path, name, rr.Strategy)
+			return nil, fmt.Errorf("%s: roles.%s.strategy: %q is not ordered, round-robin or least-used", path, name, rr.Strategy)
 		}
 		if len(rr.Providers) == 0 {
 			return nil, fmt.Errorf("%s: roles.%s: providers must list at least one agent", path, name)
 		}
 		seen := map[string]bool{}
+		enabled := 0
 		for i, rp := range rr.Providers {
-			p := Provider(rp)
+			p := Provider{Agent: rp.Agent, Model: rp.Model, Weight: rp.Weight, DailyJobs: rp.DailyJobs, Disabled: rp.Enabled != nil && !*rp.Enabled}
 			if p.Agent == "" || strings.ContainsAny(p.Agent, " /:") {
 				return nil, fmt.Errorf("%s: roles.%s.providers[%d]: %q is not an agent name", path, name, i, p.Agent)
 			}
@@ -115,7 +125,13 @@ func parseRoles(path string, raw map[string]rawRole) (map[string]Role, error) {
 				return nil, fmt.Errorf("%s: roles.%s: %s is listed twice", path, name, p.Name())
 			}
 			seen[p.Name()] = true
+			if !p.Disabled {
+				enabled++
+			}
 			r.Providers = append(r.Providers, p)
+		}
+		if enabled == 0 {
+			return nil, fmt.Errorf("%s: roles.%s: every provider is disabled; enable one or remove the role", path, name)
 		}
 		roles[name] = r
 	}
@@ -144,16 +160,28 @@ type PickInput struct {
 	Reserved  []Reservation
 	Now       time.Time
 	Installed func(agent string) bool
+	// Scores are each agent's points ahead of its subscription pace (Scores in
+	// usage.go), read by least-used; an agent missing from it counts as 0.
+	// Load adds in-flight jobs and recent failures to it.
+	Scores map[string]float64
 }
 
 // Candidates returns the providers to try, in order, and the ones skipped or
 // demoted with the reason. The caller runs the first; on LAUNCH_FAILED it records the
 // attempt and moves to the next, which is the only retry: a worker that ran
-// is never re-run elsewhere.
+// is never re-run elsewhere. A disabled provider is left out altogether:
+// not tried, not reported as skipped on every pick, and given no turns.
 func Candidates(in PickInput) (try []Provider, skipped []Skipped) {
-	order := in.R.Providers
-	if in.R.Strategy == StrategyRoundRobin {
-		order = rotate(in.R.Providers, turns(in.Ledger, in.pending(), in.Role))
+	order := Enabled(in.R.Providers)
+	switch in.R.Strategy {
+	case StrategyRoundRobin:
+		order = rotate(order, turns(in.Ledger, in.pending(), in.Role))
+	case StrategyLeastUsed:
+		// Turns first, so providers with equal scores still take turns.
+		order = rotate(order, turns(in.Ledger, in.pending(), in.Role))
+		slices.SortStableFunc(order, func(a, b Provider) int {
+			return cmp.Compare(in.Load(a).Score, in.Load(b).Score)
+		})
 	}
 	var late []Provider
 	for _, p := range order {
@@ -171,6 +199,20 @@ func Candidates(in PickInput) (try []Provider, skipped []Skipped) {
 	return append(try, late...), skipped
 }
 
+// Enabled is the providers without those written `enabled: false`.
+func Enabled(providers []Provider) []Provider {
+	out := make([]Provider, 0, len(providers))
+	for _, p := range providers {
+		if !p.Disabled {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// DisabledReason is what health and role state report for a disabled provider.
+const DisabledReason = "disabled in machine.yaml"
+
 func (in PickInput) skip(p Provider) string {
 	reason, _ := in.skipUntil(p)
 	return reason
@@ -180,6 +222,9 @@ func (in PickInput) skip(p Provider) string {
 // that reason lapses: the quota reset, the end of the breaker or cool-down,
 // the next midnight for a daily cap; zero for a missing agent.
 func (in PickInput) skipUntil(p Provider) (string, time.Time) {
+	if p.Disabled {
+		return DisabledReason, time.Time{}
+	}
 	if in.Installed != nil && !in.Installed(p.Agent) {
 		return "not on PATH", time.Time{}
 	}
@@ -348,7 +393,7 @@ func (m *Machine) RoleFor(name string) (Role, bool) {
 }
 
 // renderRoles writes the roles block the way LoadMachine reads it: the
-// short form where weight and cap are defaults, the long form otherwise.
+// short form where weight, cap and enabled are defaults, the long form otherwise.
 func renderRoles(b *strings.Builder, roles map[string]Role) {
 	if len(roles) == 0 {
 		return
@@ -361,7 +406,7 @@ func renderRoles(b *strings.Builder, roles map[string]Role) {
 		}
 		fmt.Fprintf(b, "  %s:\n    strategy: %s\n    providers:\n", class, r.Strategy)
 		for _, p := range r.Providers {
-			if p.Weight == 1 && p.DailyJobs == 0 {
+			if p.Weight == 1 && p.DailyJobs == 0 && !p.Disabled {
 				fmt.Fprintf(b, "      - %s\n", p.Name())
 				continue
 			}
@@ -374,6 +419,9 @@ func renderRoles(b *strings.Builder, roles map[string]Role) {
 			}
 			if p.DailyJobs != 0 {
 				fmt.Fprintf(b, ", daily_jobs: %d", p.DailyJobs)
+			}
+			if p.Disabled {
+				b.WriteString(", enabled: false")
 			}
 			b.WriteString("}\n")
 		}

@@ -37,10 +37,11 @@ projects:
   - name: acme
     repo: https://github.com/client-a/acme
     identity: client-a
-    brains: [acme, voice]    # session scope; cortex is always added
+    brains: [acme]    # session scope; cortex is always added
     board: Acme              # GitHub Project that /ki-issue files into
     vault_folders: [acme-co] # more vault folders /ki-recap reads for this project
     # bulk: true             # a large repo: ingest only off-peak, after everything else
+    # approve: {mode: assisted}   # optional approval policy for `ki approve`, see below
     ingest:
       - { path: docs/, brain: acme }
       - { path: docs/patterns/, brain: cortex }   # longest matching path wins
@@ -58,18 +59,19 @@ workspaces:
 
 | Field | Meaning |
 | --- | --- |
-| `brains` | What agent sessions in this repo can read. Add `voice` where you want `/ki-review` to match your reviewing tone |
+| `brains` | What agent sessions in this repo can read. |
 | `ingest` | Which paths feed which brain. No rules means the repo is only a session scope and nothing is ingested |
 | `identity` | Which GitHub account owns the repo; drives the git token in the cluster and the identity guard on laptops |
 | `board` | Optional GitHub Project title for `/ki-issue`; the skills work without one |
 | `vault_folders` | Optional list of vault folders under `projects/`, valid names, no duplicates. `/ki-recap` reads the folder named after the project plus these, and only those no other identity's project also claims. No folder is derived from the project name |
 | `bulk` | Optional, `false` by default. `true` makes a project off-peak only whatever its size: its ingest waits out `KI_LLM_PEAK_UTC` and a low provider balance, and it syncs after the vault and the other repos (see [Bulk ingest](operations.md#bulk-ingest-speed-and-cost)) |
+| `approve` | Optional approval policy used by `ki approve` and `pkg/approval`: `mode` (`manual` by default, `assisted`, `trusted`), `reviewers` (reviewer sources: `name`, `logins`, optional `marker`, and the `clear`, `needs_person` and `commit` patterns), `gate` (`command`, optional `timeout`), `hard_stops` (`paths` globs, `reasons` patterns) and `daily_cap` (default 10). A file without it stays valid; both validators accept it as an optional block with no schema change. Full semantics in [ki approve](ki-approve.md#approval-policy) |
 | `vault_read` (identity) | Optional list of vault folders, relative to the vault root, that `ki ask` may list, search and read for this identity, for example `[projects/acme, engineering]`. Absent or empty means the whole vault. Absolute paths, `..` and hidden folders are refused by both validators. It limits the vault tools, not the agent: an agent with its own file access, such as Codex in its read-only sandbox, can still read the folder directly. It limits reads only, not what the skills write (see [vault](vault.md#limit-what-an-identity-reads)) |
 | `ingest` (identity) | Required on every identity. `false` for an employer or client whose repos must never be ingested: their projects may list `brains` but no ingest rules, enforced by both validators |
 | `vault` (identity) | `false` keeps the skills from copying that identity's reviews and decisions into the vault, and `ki recap` refuses that identity |
 | `workspaces` | Optional named views. Each workspace lists brains found in its projects, optional project names and board, and vault folders under `projects/` or `diagrams/projects/` that no other workspace equals, contains or sits inside. Brains cannot mix sensitive and non-sensitive entries; `voice` and `security` are refused |
 
-Validation refuses: unknown keys (a typo fails instead of being ignored), unknown identities, an identity without `ingest`, ingest rules under an `ingest: false` identity, brain names outside `[a-z0-9-]`, ingest paths that leave the repo, ingest into a brain not listed in `brains`, one repo under two identities, an empty `branch`, and a project that mixes sensitive and non-sensitive ingest brains. To split one repo across both, list it twice under different names; `ki` merges their scopes.
+Validation refuses: unknown keys (a typo fails instead of being ignored), unknown identities, an identity without `ingest`, ingest rules under an `ingest: false` identity, brain names outside `[a-z0-9-]`, ingest paths that leave the repo, ingest into a brain that no project lists in `brains` (a project may feed a brain outside its own `brains`, which stays the read scope of its sessions), one repo under two identities, an empty `branch`, and a project that mixes sensitive and non-sensitive ingest brains. To split one repo across both, list it twice under different names; `ki` merges their scopes.
 
 ## How a session gets its scope
 
@@ -77,18 +79,21 @@ Validation refuses: unknown keys (a typo fails instead of being ignored), unknow
 flowchart LR
     remote["git remote of the current repo"] --> match{"in projects.yaml?"}
     match -->|yes| brains["brains of every matching entry<br/>+ any --brain flags"]
-    match -->|no| refuse["ki refuses: no identity check, no gh account"]
+    match -->|no| owner{"owner's projects all<br/>of one identity?"}
+    owner -->|yes| inferred["that identity, cortex only<br/>(+ --brain flags)"]
+    owner -->|no| refuse["ki refuses: no identity check, no gh account"]
     refuse -->|--force| cortex["cortex only (+ --brain flags),<br/>gh's active account"]
     brains --> sens{"any sensitive brain?"}
     sens -->|yes| senstoken["use ~/.config/ki/token-sensitive"]
     sens -->|no| token["use ~/.config/ki/token"]
     cortex --> token
+    inferred --> sens
     senstoken & token --> server["ki-mcp resolves against the token's grants<br/>ungranted brain = error, never a silent drop"]
 ```
 
-A repo that is not in `projects.yaml` never gets "every brain the token grants": `ki` refuses to start there, and with `--force` the session reads cortex only.
+A repo that is not in `projects.yaml` never gets "every brain the token grants". When every project listed under its owner (same host, same owner, such as `github.com/acme`) belongs to one identity, the session takes that identity: its gh account, its commit-email check and the machine check, with cortex only plus any `--brain` flags. The owner's project brains are never added, and `ki status` reports `owner_inferred: true`. An owner with projects of several identities, or with none, is refused as before, and with `--force` the session reads cortex only as gh's active account.
 
-Outside a git repo, `ki` resolves the git repos directly under the folder instead: one identity gives that identity and the union of its repos' brains (sensitive ones included, as for a single repo), no mapped repo gives a cortex-only session with no identity, and several identities are refused unless `--identity NAME` picks one, which then gets the identity's non-sensitive brains.
+Outside a git repo, `ki` resolves the git repos directly under the folder instead: one identity gives that identity and the union of its repos' brains (sensitive ones included, as for a single repo), no mapped repo gives a cortex-only session with no identity (a repo that only takes its owner's identity does not count), and several identities are refused unless `--identity NAME` picks one, which then gets the identity's non-sensitive brains.
 
 `decisions_for` and `search` may then narrow that resolved set with an optional `brains` argument. A name outside the resolved set is an error, and the argument never adds a brain. See [MCP tools](architecture.md#mcp-tools).
 
@@ -117,6 +122,7 @@ A sensitive brain is never part of a default scope: a session reads it only when
 | Material | Goes to |
 | --- | --- |
 | Public standards, your checklists, general patterns | `cortex` |
+| This harness and your own infrastructure | `harness` |
 | Shared client design: architecture, controls | `client` |
 | One sub-project's scope, stack, gaps, evidence | `client-<sub>` |
 
@@ -152,10 +158,9 @@ Your Obsidian vault is a private repo listed in `projects.yaml` like any other, 
   - name: vault
     repo: https://github.com/alice/vault
     identity: me
-    brains: [cortex, voice, acme, client, security]
+    brains: [cortex, acme, client, security]
     ingest:
       - { path: engineering/, brain: cortex }
-      - { path: reviews/, brain: voice }
       - { path: projects/acme/, brain: acme }
       - { path: projects/client/, brain: client }
       - { path: security/, brain: security }

@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -70,7 +72,11 @@ func (a *App) runWorker(ctx context.Context, w workerRun) ([]byte, int, error) {
 	cmd.Dir = w.dir
 	// A killed agent's children can hold the stdout pipe open; Wait gives up on them after this.
 	cmd.WaitDelay = killedWorkerGrace
-	cmd.Env = ki.MergeEnv(a.Environ(), w.launch.Env)
+	// The caller's tmux pane is not the worker's: status hooks key on TMUX_PANE.
+	env := slices.DeleteFunc(a.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, "TMUX=") || strings.HasPrefix(kv, "TMUX_PANE=")
+	})
+	cmd.Env = ki.MergeEnv(env, w.launch.Env)
 	var stdout bytes.Buffer
 	sinks := []io.Writer{&stdout, logFile}
 	if w.events != nil {

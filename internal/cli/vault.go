@@ -144,6 +144,9 @@ func (a *App) vaultPreflight(ctx context.Context) (vaultClone, error) {
 	}
 	if vs := ki.Resolve(h.cfg, remote, nil); vs.Identity != nil {
 		if !vs.Identity.Vault {
+			if vs.OwnerInferred {
+				return vaultClone{}, fail("the vault repo is not listed in projects.yaml and its owner maps to identity %q, which has vault: false", vs.Identity.Name)
+			}
 			return vaultClone{}, fail("the vault repo is listed under identity %q with vault: false; fix projects.yaml", vs.Identity.Name)
 		}
 		if p := ki.IdentityProblem(vs, git(ctx, dir, "config", "user.email")); p != "" {

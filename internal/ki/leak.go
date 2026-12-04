@@ -21,14 +21,14 @@ var (
 	jobDetail = regexp.MustCompile(`ki/j-|j-20\d{6}-\d{6}-[0-9a-f]{4}|-worktrees/`)
 
 	// attributionTrailer is a co-author trailer that names an agent or a vendor address.
-	attributionTrailer = regexp.MustCompile(`(?i)^\s*co-authored-by:.*(\b(claude|cursor|codex|gemini|agy|copilot)\b|@[\w.-]*\b(anthropic|cursor|openai)\.com)`)
+	attributionTrailer = regexp.MustCompile(`(?i)^\s*co-authored-by:.*(\b(claude|cursor|codex|gemini|agy|copilot|vibe|mistral)\b|@[\w.-]*\b((anthropic|cursor|openai)\.com|mistral\.ai))`)
 
 	// creditLine opens a "Generated with" or "Made with" line, robot emoji or not.
 	creditLine = regexp.MustCompile(`(?i)^\s*(🤖\s*)?(generated|made) with\b`)
 
 	// agentName is an agent or a vendor address; a credit line counts as attribution
 	// only with one, so "Generated with mockery" stays an ordinary line.
-	agentName = regexp.MustCompile(`(?i)\b(claude|cursor|codex|gemini|agy|copilot)\b|\b(anthropic|cursor|openai)\.com\b`)
+	agentName = regexp.MustCompile(`(?i)\b(claude|cursor|codex|gemini|agy|copilot|vibe|mistral)\b|\b((anthropic|cursor|openai)\.com|mistral\.ai)\b`)
 
 	// shortLetters is a name of letters only, too short to tell from a word.
 	shortLetters = regexp.MustCompile(`^[a-z]{1,5}$`)

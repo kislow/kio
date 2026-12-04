@@ -43,7 +43,7 @@ spec:
                 name: kb-models
           env:
             - name: KI_ALLOWED_GRAPHS
-              value: cortex,brain-voice,brain-acme,brain-security,brain-client,brain-client-*
+              value: cortex,brain-harness,brain-acme,brain-security,brain-client,brain-client-*
             - name: FALKORDB_HOST
               value: falkordb-0.falkordb.harness.svc.cluster.local
             - name: FALKORDB_PASSWORD
