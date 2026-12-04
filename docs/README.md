@@ -26,7 +26,7 @@ Read in this order the first time:
 | [Third-party licences](third-party-licences.md) | What the dependencies are licensed under, the tldraw and FalkorDB conclusions, and what `make licences` enforces |
 | [Security and brain separation](security.md) | Every control that keeps sensitive material where it belongs |
 | [Operations](operations.md) | Day-two tasks on a cluster: watch ingest and model cost, rotate a token, revoke a laptop, rebuild a brain, alerts, the vault pusher, releases |
-| [Go packages](go-packages.md) | The four packages other repos may import, and how to pin them |
+| [Go packages](go-packages.md) | The five packages other repos may import, and how to pin them |
 | [Roadmap](roadmap.md) | What is built, what is next |
 
 ## Repository layout
@@ -47,4 +47,4 @@ Read in this order the first time:
 
 Which projects exist, their brains and their identities live only in `projects.yaml` in the configuration directory: a directory of your own linked with `ki setup config`, else this repo's [`deploy/config/`](../deploy/config/projects.yaml); [`examples/config/`](../examples/config/) is the template ([decision](../decisions/2026-10-24-config-split.md)).
 
-Decisions behind the design live in [`../decisions/`](../decisions/). This folder and the decisions are ingested into the `cortex` brain, so agents can answer questions about the harness itself.
+Decisions behind the design live in [`../decisions/`](../decisions/). This folder and the decisions are ingested into the `harness` brain ([decision of 2026-11-29](../decisions/2026-11-29-brains-by-owner.md)), so agents working on the harness can answer questions about it; `cortex` holds shared engineering practice only.

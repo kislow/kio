@@ -77,7 +77,7 @@ patches:
               - name: worker
                 env:
                   - name: KI_ALLOWED_GRAPHS
-                    value: cortex,brain-voice
+                    value: cortex
   - patch: |
       apiVersion: apps/v1
       kind: Deployment
@@ -90,7 +90,7 @@ patches:
               - name: kb-query
                 env:
                   - name: KI_ALLOWED_GRAPHS
-                    value: cortex,brain-voice
+                    value: cortex
   # The private hostnames: ki-mcp (what config.yaml's knowledge_base.url
   # names) and FalkorDB Browser. Whatever fronts Traefik must admit only your
   # VPN's addresses for both.

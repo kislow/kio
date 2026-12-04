@@ -29,6 +29,19 @@ def test_shipped_projects_file_is_valid():
     projects.load(REPO_ROOT / "deploy" / "config" / "projects.yaml")
 
 
+def test_ingest_may_feed_a_brain_outside_brains():
+    c = cfg(
+        """
+  - {name: vault, repo: https://github.com/a/vault, identity: personal, brains: [voice],
+     ingest: [{path: work/, brain: acme}]}
+  - {name: acme, repo: https://github.com/a/acme, identity: personal, brains: [acme]}
+"""
+    )
+    vault = c.project("vault")
+    assert vault.brains == ("voice",)
+    assert vault.brain_for("work/a.md") == "acme"
+
+
 def test_project_routing_and_rules():
     c = cfg(
         """
@@ -63,7 +76,7 @@ def test_project_routing_and_rules():
 @pytest.mark.parametrize(
     "bad",
     [
-        # ingest brain not in scope
+        # ingest brain no project reads
         "  - {name: x, repo: https://github.com/a/b, identity: personal, brains: [voice],"
         " ingest: [{path: a/, brain: client}]}",
         # unknown identity

@@ -19,7 +19,7 @@ import (
 var healthOutcomes = []string{ki.JobPR, ki.JobDone, ki.JobBlocked, ki.JobFailed, ki.JobStalled, ki.JobQuota, ki.JobLaunchFailed}
 
 // providerHealth reads the ledger and the machine's roles the way a pick does.
-func (a *App) providerHealth() ([]ki.ProviderHealth, error) {
+func (a *App) providerHealth(ctx context.Context) ([]ki.ProviderHealth, error) {
 	ledger, err := ki.ReadLedger(filepath.Join(a.jobsDir(), ki.LedgerFile))
 	if err != nil {
 		return nil, fmt.Errorf("reading the job ledger: %w", err)
@@ -28,8 +28,12 @@ func (a *App) providerHealth() ([]ki.ProviderHealth, error) {
 	if err != nil {
 		return nil, fail("%v", err)
 	}
+	reserved, err := ki.ReadReservations(a.jobsDir())
+	if err != nil {
+		return nil, fmt.Errorf("reading the reservations: %w", err)
+	}
 	now := time.Now()
-	in := ki.PickInput{Ledger: ledger, Now: now, Installed: func(agent string) bool {
+	in := ki.PickInput{Ledger: ledger, Reserved: reserved, Now: now, Scores: ki.Scores(a.usageReadings(ctx, now), now), Installed: func(agent string) bool {
 		_, err := exec.LookPath(agent)
 		return err == nil
 	}}
@@ -38,7 +42,7 @@ func (a *App) providerHealth() ([]ki.ProviderHealth, error) {
 
 // delegateHealth prints each provider's recent outcomes, median duration and
 // whether the next pick skips or demotes it.
-func (a *App) delegateHealth(args []string) error {
+func (a *App) delegateHealth(ctx context.Context, args []string) error {
 	asJSON := false
 	switch {
 	case len(args) == 0:
@@ -47,7 +51,7 @@ func (a *App) delegateHealth(args []string) error {
 	default:
 		return fail("usage: ki delegate health [--json]")
 	}
-	health, err := a.providerHealth()
+	health, err := a.providerHealth(ctx)
 	if err != nil {
 		return err
 	}
@@ -58,13 +62,13 @@ func (a *App) delegateHealth(args []string) error {
 		return nil
 	}
 	w := tabwriter.NewWriter(a.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "PROVIDER\tJOBS\t"+strings.Join(healthOutcomes, "\t")+"\tMEDIAN\tNEXT PICK")
+	fmt.Fprintln(w, "PROVIDER\tJOBS\t"+strings.Join(healthOutcomes, "\t")+"\tMEDIAN\tSCORE\tNEXT PICK")
 	for _, h := range health {
 		cells := make([]string, len(healthOutcomes))
 		for i, s := range healthOutcomes {
 			cells[i] = fmt.Sprint(h.Outcomes[s])
 		}
-		fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\n", h.Provider, h.Jobs, strings.Join(cells, "\t"), medianLabel(h), nextPick(h))
+		fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%d (%s)\t%s\n", h.Provider, h.Jobs, strings.Join(cells, "\t"), medianLabel(h), int(h.Load.Score), h.Reason, nextPick(h))
 	}
 	if err := w.Flush(); err != nil {
 		return fmt.Errorf("printing health: %w", err)

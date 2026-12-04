@@ -29,7 +29,7 @@ func TestParseMeccaNew(t *testing.T) {
 		{"unknown flag", []string{"app", "--resume"}, MeccaNewArgs{}, "unknown flag --resume"},
 		{"second target", []string{"app", "other"}, MeccaNewArgs{}, `unexpected argument "other"`},
 		{"collects every problem", []string{"--agent", "a b", "--mode", "yolo", "--name", "a.b"}, MeccaNewArgs{}, `missing project name or path; invalid agent "a b"; unknown mode "yolo": use ask, auto, edits or skip; invalid window name "a.b"`},
-		{"mode the agent lacks", []string{"app", "--agent", "agy", "--mode", "auto"}, MeccaNewArgs{}, "agy has no auto mode"},
+		{"mode the agent lacks", []string{"app", "--agent", "codex", "--mode", "edits"}, MeccaNewArgs{}, "codex has no edits mode"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -124,13 +124,38 @@ func TestMeccaEnv(t *testing.T) {
 }
 
 func TestCleanOption(t *testing.T) {
-	if got := CleanOption(" fix\tthe\n login  "); got != "fix the login" {
-		t.Fatalf("got %q", got)
+	tests := []struct{ name, in, want string }{
+		{"whitespace", " fix\tthe\n login  ", "fix the login"},
+		{"unit separator", "a\x1fb", "a b"},
+		{"mixed control", "a\x00b\x07c\rd\x7fe", "a b c d e"},
+		{"plain", "fix login", "fix login"},
+		{"empty", "\t\n", ""},
+		{"list separator", "a|~|b", "a b"},
+		{"nested list separator", "a|~|~|b", "a ~|b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := CleanOption(tt.in)
+			if got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+			if strings.ContainsAny(got, "\t\n") {
+				t.Fatalf("%q still holds a delimiter", got)
+			}
+		})
+	}
+}
+
+func TestListFormatIsPrintableASCII(t *testing.T) {
+	for _, r := range ListSep {
+		if r < 0x20 || r > 0x7e {
+			t.Fatalf("separator %q holds non-printable or non-ASCII rune %q", ListSep, r)
+		}
 	}
 }
 
 func TestListFormat(t *testing.T) {
-	if n := strings.Count(ListFormat, "\t") + 1; n != len(listFields) {
+	if n := strings.Count(ListFormat, ListSep) + 1; n != len(listFields) {
 		t.Fatalf("%d fields in %q", n, ListFormat)
 	}
 	if !strings.Contains(ListFormat, "#{@ki-project}") {
@@ -138,7 +163,7 @@ func TestListFormat(t *testing.T) {
 	}
 }
 
-func windowLine(fields ...string) string { return strings.Join(fields, "\t") }
+func windowLine(fields ...string) string { return strings.Join(fields, ListSep) }
 
 func TestParseWindows(t *testing.T) {
 	live := windowLine("@1", "0", "home", "", "", "", "", "", "", "", "1700000000", "0", "")
@@ -162,7 +187,13 @@ func TestParseWindows(t *testing.T) {
 			},
 			"",
 		},
-		{"short line", "@1\t0\thome\n", nil, "unexpected tmux list-windows line"},
+		{
+			"cleaned task keeps the fields", windowLine("@2", "1", "app/x", "app", "claude", "", CleanOption("a\tb\x1fc\nd"), "auto", "/d", "1", "2", "0", ""),
+			[]Window{{ID: "@2", Index: 1, Name: "app/x", Project: "app", Agent: "claude", Task: "a b c d", Mode: "auto", Dir: "/d", Created: time.Unix(1, 0), Activity: time.Unix(2, 0)}},
+			"",
+		},
+		{"separator rewritten to underscore", "@11_0_home________1795940263_0_", nil, "unexpected tmux list-windows line"},
+		{"short line", "@1" + ListSep + "0" + ListSep + "home\n", nil, "unexpected tmux list-windows line"},
 		{"bad index", windowLine("@1", "x", "home", "", "", "", "", "", "", "", "", "0", ""), nil, `window index "x"`},
 	}
 	for _, tt := range tests {

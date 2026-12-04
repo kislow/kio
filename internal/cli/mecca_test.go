@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,7 +72,7 @@ func window(id string, idx int, name, project string, activity time.Time, dead s
 	return strings.Join([]string{
 		id, fmt.Sprint(idx), name, project, "claude", "work", "", "", "/r",
 		fmt.Sprint(activity.Add(-time.Hour).Unix()), fmt.Sprint(activity.Unix()), dead, "1",
-	}, "\t")
+	}, ki.ListSep)
 }
 
 func meccaEnv(t *testing.T, remote string) (*env, *fakeTmux) {
@@ -559,7 +560,98 @@ func TestMeccaNewReopensAJob(t *testing.T) {
 			}
 		})
 	}
-	if err := e.app.Run(context.Background(), []string{"mecca", "new", "j-20261025-120000-ab12", "--mode", "auto", "--agent", "agy"}); err == nil {
+	if err := e.app.Run(context.Background(), []string{"mecca", "new", "j-20261025-120000-ab12", "--mode", "edits", "--agent", "claude"}); err == nil {
 		t.Fatal("the job's agent, not --agent, must be checked against --mode")
+	}
+}
+
+// meccaPlannerEnv is a mecca env whose machine file defines roles.planner and
+// whose PATH holds the named fake agents.
+func meccaPlannerEnv(t *testing.T, agents ...string) (*env, *fakeTmux) {
+	t.Helper()
+	e, f := meccaEnv(t, "https://github.com/work/app")
+	bin := t.TempDir()
+	for _, name := range agents {
+		write(t, filepath.Join(bin, name), "#!/bin/sh\n")
+		if err := os.Chmod(filepath.Join(bin, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	write(t, filepath.Join(e.vars["KI_CONFIG_DIR"], "machine.yaml"), plannerMachineYAML)
+	return e, f
+}
+
+func TestMeccaNewRespectsPlannerRole(t *testing.T) {
+	tests := []struct {
+		name     string
+		agents   []string
+		quota    string
+		vars     map[string]string
+		args     []string
+		want     []string
+		wantErr  string
+		wantNote string
+	}{
+		{"first provider with its model", []string{"zz-a", "zz-b"}, "", nil, nil, []string{"--agent zz-a", "--model a-model"}, "", ""},
+		{"quota skips to the next", []string{"zz-a", "zz-b"}, "zz-a", nil, nil, []string{"--agent zz-b"}, "", "zz-a:a-model skipped"},
+		{"flag wins", []string{"zz-a", "zz-b"}, "", nil, []string{"--agent", "zz-c"}, []string{"--agent zz-c"}, "", ""},
+		{"KI_AGENT wins", []string{"zz-a"}, "", map[string]string{"KI_AGENT": "zz-b"}, nil, []string{"--agent zz-b"}, "", ""},
+		{"--model wins over the provider's", []string{"zz-a"}, "", nil, []string{"--model", "mine"}, []string{"--agent zz-a", "--model mine"}, "", ""},
+		{"KI_MODEL is not overridden", []string{"zz-a"}, "", map[string]string{"KI_MODEL": "envm"}, nil, []string{"--agent zz-a"}, "", ""},
+		{"mode checked against the pick", []string{"zz-a"}, "", nil, []string{"--mode", "bogus"}, nil, "unknown mode", ""},
+		{"no provider left", []string{"zz-a"}, "zz-a", nil, nil, nil, "roles.planner: no provider available", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, f := meccaPlannerEnv(t, tt.agents...)
+			maps.Copy(e.vars, tt.vars)
+			if tt.quota != "" {
+				e.overQuota(t, tt.quota, time.Now().Add(time.Hour))
+			}
+			err := e.app.Run(context.Background(), append([]string{"mecca", "new", e.repo}, tt.args...))
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("want %q, got %v", tt.wantErr, err)
+				}
+				if f.call("new-window") != nil {
+					t.Fatal("a window opened despite the refusal")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			joined := strings.Join(f.call("new-window"), " ")
+			for _, w := range tt.want {
+				if !strings.Contains(joined, w) {
+					t.Errorf("new-window lacks %q: %s", w, joined)
+				}
+			}
+			if tt.name == "KI_MODEL is not overridden" && strings.Contains(joined, "--model") {
+				t.Errorf("provider model passed over KI_MODEL: %s", joined)
+			}
+			if !strings.Contains(e.stderr(), tt.wantNote) {
+				t.Errorf("stderr %q lacks %q", e.stderr(), tt.wantNote)
+			}
+		})
+	}
+}
+
+func TestMeccaNewJobKeepsItsAgentUnderPlanner(t *testing.T) {
+	e, f := meccaPlannerEnv(t, "zz-a")
+	gitIn(t, e.repo, "config", "user.name", "Alice")
+	gitIn(t, e.repo, "commit", "-q", "--allow-empty", "-m", "init")
+	wt := filepath.Join(filepath.Dir(e.repo), "repo-worktrees", "j-20261025-120000-ab12")
+	gitIn(t, e.repo, "worktree", "add", "-q", "-b", "ki/j-20261025-120000-ab12", wt)
+	r := ki.Result{ID: "j-20261025-120000-ab12", Provider: "codex", Session: "01a1", Status: ki.JobBlocked, Repo: e.repo, Worktree: wt}
+	if err := ki.AppendLedger(filepath.Join(e.app.jobsDir(), ki.LedgerFile), r); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.Run(context.Background(), []string{"mecca", "new", r.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if joined := strings.Join(f.call("new-window"), " "); !strings.Contains(joined, "--agent codex") || strings.Contains(joined, "a-model") {
+		t.Fatalf("job's agent not kept: %s", joined)
 	}
 }

@@ -57,6 +57,52 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+func TestResolveInfersTheOwnersIdentity(t *testing.T) {
+	twoIdentities := func(cfg *projects.Config) { cfg.Projects[1].Identity = cfg.Identities["personal"] }
+	tests := []struct {
+		name      string
+		edit      func(*projects.Config)
+		remote    string
+		extra     []string
+		identity  string
+		brains    []string
+		sensitive bool
+		inferred  bool
+	}{
+		{"single-identity owner", nil, "https://github.com/client-a/new-repo", nil, "client-a", []string{"cortex"}, false, true},
+		{"ssh form of the same origin", nil, "git@github.com:client-a/new-repo.git", nil, "client-a", []string{"cortex"}, false, true},
+		{"ssh host alias of the same origin", nil, "git@github.com-work:Client-A/new-repo.git", nil, "client-a", []string{"cortex"}, false, true},
+		{"explicit brain is added", nil, "https://github.com/client-a/new-repo", []string{"voice"}, "client-a", []string{"cortex", "voice"}, false, true},
+		{"explicit sensitive brain switches the token", nil, "https://github.com/client-a/new-repo", []string{"client"}, "client-a", []string{"cortex", "client"}, true, true},
+		{"owner with projects of two identities", twoIdentities, "https://github.com/client-a/new-repo", nil, "", []string{"cortex"}, false, false},
+		{"unknown owner", nil, "https://github.com/someone/new-repo", nil, "", []string{"cortex"}, false, false},
+		{"owner name that is a prefix of a known one", nil, "https://github.com/client/new-repo", nil, "", []string{"cortex"}, false, false},
+		{"same owner name on another host", nil, "https://gitlab.com/client-a/new-repo", nil, "", []string{"cortex"}, false, false},
+		{"listed repo is not inferred", nil, "https://github.com/client-a/acme", nil, "client-a", []string{"acme", "voice"}, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := loadFixture(t)
+			if tt.edit != nil {
+				tt.edit(cfg)
+			}
+			s := Resolve(cfg, tt.remote, tt.extra)
+			got := ""
+			if s.Identity != nil {
+				got = s.Identity.Name
+			}
+			listed := len(s.Projects) > 0
+			if got != tt.identity || !reflect.DeepEqual(s.Brains, tt.brains) || s.Sensitive != tt.sensitive ||
+				s.OwnerInferred != tt.inferred || s.Unmapped != (!tt.inferred && !listed) {
+				t.Fatalf("got %+v", s)
+			}
+			if tt.inferred && (len(s.Projects) != 0 || s.Board != "") {
+				t.Fatalf("an inferred session names no project or board: %+v", s)
+			}
+		})
+	}
+}
+
 func TestTokenFile(t *testing.T) {
 	if f := TokenFile("/c", Session{Sensitive: true}); f != "/c/token-sensitive" {
 		t.Fatal(f)

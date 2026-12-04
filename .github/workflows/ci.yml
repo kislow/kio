@@ -113,7 +113,7 @@ jobs:
           skip-cache: true
       - run: go test -race -coverprofile=cover.out ./...
       - name: Coverage on the boundary packages
-        run: go run ./internal/tools/covercheck -min 80 cover.out pkg/scope pkg/config pkg/projects internal/ki internal/server internal/pack internal/cli internal/vault internal/redact internal/standup
+        run: go run ./internal/tools/covercheck -min 80 cover.out pkg/scope pkg/config pkg/projects pkg/approval internal/ki internal/server internal/pack internal/cli internal/vault internal/redact internal/standup
       - name: Validate projects.yaml
         run: go run ./cmd/ki validate deploy/config/projects.yaml
       - name: ki and ki-mcp build for every release target

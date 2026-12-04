@@ -56,7 +56,7 @@ spec:
             - name: KI_METRICS_PORT
               value: "9464"
             - name: KI_ALLOWED_GRAPHS
-              value: cortex,brain-voice,brain-acme,brain-security,brain-client,brain-client-*
+              value: cortex,brain-harness,brain-acme,brain-security,brain-client,brain-client-*
             - name: KI_PROJECTS_FILE
               value: /etc/ki/projects.yaml
             - name: KI_ALIASES_FILE

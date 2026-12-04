@@ -177,6 +177,10 @@ func (a *App) doctor(ctx context.Context) error {
 			r := m.Roles[name]
 			names := make([]string, 0, len(r.Providers))
 			for _, p := range r.Providers {
+				if p.Disabled {
+					names = append(names, p.Name()+" (disabled)")
+					continue
+				}
 				names = append(names, p.Name())
 			}
 			c.report(true, "role "+name, r.Strategy+" over "+strings.Join(names, ", "), "")
@@ -185,7 +189,7 @@ func (a *App) doctor(ctx context.Context) error {
 			a.checkPlanner(c, m)
 		}
 		if len(m.Roles) > 0 {
-			if health, err := a.providerHealth(); err != nil {
+			if health, err := a.providerHealth(ctx); err != nil {
 				c.warn("delegate health", err.Error())
 			} else {
 				c.note("delegate health", healthSummary(health))
@@ -370,12 +374,12 @@ func (a *App) checkGitIgnore(ctx context.Context, c *checks) {
 
 func (a *App) checkAgents(c *checks, h *here) {
 	found := []string{}
-	for _, agent := range []string{"claude", "codex", "cursor-agent", "cursor", "agy"} {
+	for _, agent := range []string{"claude", "codex", "cursor-agent", "cursor", "agy", "vibe"} {
 		if _, err := exec.LookPath(agent); err == nil {
 			found = append(found, agent)
 		}
 	}
-	c.report(len(found) > 0, "on PATH", orDefault(strings.Join(found, ", "), "none"), "install Claude Code, Codex, Cursor or agy")
+	c.report(len(found) > 0, "on PATH", orDefault(strings.Join(found, ", "), "none"), "install Claude Code, Codex, Cursor, agy or Vibe")
 
 	if _, err := exec.LookPath("claude"); err == nil {
 		settings, _ := readOptional(a.claudeSettingsPath()) // unreadable counts as not set
@@ -406,6 +410,11 @@ func (a *App) checkAgents(c *checks, h *here) {
 			}
 			c.report(t.ok, "Codex", map[bool]string{true: t.yes, false: t.no}[t.ok], t.fix)
 		}
+	}
+	if _, err := exec.LookPath("vibe"); err == nil {
+		agents, _ := readOptional(filepath.Join(a.vibeHome(), "AGENTS.md")) // unreadable counts as missing
+		ok := ki.HasBlock(agents, ki.MarkdownComment())
+		c.report(ok, "Vibe", map[bool]string{true: "has the agent instructions", false: "lacks the agent instructions"}[ok], "ki setup vibe")
 	}
 	for _, agent := range []string{"cursor-agent", "cursor"} {
 		if _, err := exec.LookPath(agent); err == nil {

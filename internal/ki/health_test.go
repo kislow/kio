@@ -167,6 +167,21 @@ func TestHealthReportsOutcomesMedianAndNextPick(t *testing.T) {
 	}
 }
 
+func TestHealthAndRoleStateReportADisabledProvider(t *testing.T) {
+	t.Parallel()
+	cursor := Provider{Agent: "cursor-agent", Weight: 1, Disabled: true}
+	m := &Machine{Roles: map[string]Role{"execution": {Strategy: StrategyOrdered, Providers: []Provider{{Agent: "claude", Weight: 1}, cursor}}}}
+	providers := HealthProviders(m, nil, healthNow.Add(-HealthSince))
+	h := Health(pickWith(), providers)
+	if len(h) != 2 || h[0].Skip != "" || h[1].Provider != "cursor-agent" || h[1].Skip != DisabledReason {
+		t.Fatalf("health %+v", h)
+	}
+	st := RoleStates(m, pickWith())["execution"]
+	if len(st.Providers) != 2 || st.Providers[1].Health != HealthSkipped || st.Providers[1].Reason != DisabledReason || !st.Providers[1].Disabled || st.Providers[0].Disabled {
+		t.Fatalf("role state %+v", st)
+	}
+}
+
 func TestHealthListsAProviderNoRoleCoversOnlyWhenRecent(t *testing.T) {
 	t.Parallel()
 	ledger := []Result{ranJob("agy", "", JobDone, 9*24*time.Hour), ranJob("agy", "", JobDone, time.Hour)}

@@ -34,7 +34,7 @@ Write a short plan: files to change, approach, tests to add. If the change is la
 
 ## 5. Open the PR
 
-- Commit, push the branch, and run `gh pr create` with an imperative title and a body covering summary, approach, how it was tested, and `Closes #<issue-number>`.
+- Commit, push the branch, and run `gh pr create` with an imperative title and the body `standards/common.md` describes under Pull requests: What, Why (for a bug, a short snippet of the code that caused it, with its path), How (approach and how it was tested), then `Closes #<issue-number>`.
 - Open it ready for review. Add `--draft` only when the brief says draft, for example a change the planner wants to look at before reviewers are notified.
 - If `board` is set, move the card to In review.
 - Report the PR link, plus any decision made during the work that should be recorded with `/ki-decision`.

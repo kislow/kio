@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "vibe_version": "3.1.0",
+  "session_id": "c3b1d37e-4adb-0fab-a33b-d3e40d3cf671",
+  "outcome": "finished",
+  "stop_reason": null,
+  "error": null,
+  "usage": {
+    "input_tokens": 20697,
+    "output_tokens": 236,
+    "cached_input_tokens": 13184,
+    "total_tokens": 20933
+  },
+  "cost_usd": 0.0150171,
+  "steps": 2,
+  "exit_code": 0
+}

@@ -477,16 +477,17 @@ func orAll(list, all []string) []string {
 	return all
 }
 
-// askBrains is cortex plus --brain; else, in a repo of the identity, the
-// brains a session there gets; else cortex plus every brain of the
+// askBrains is cortex plus --brain; else, in a listed repo of the identity,
+// the brains a session there gets; else cortex plus every brain of the
 // identity's projects that is not sensitive: a sensitive brain is never in
-// a default scope and has to be named.
+// a default scope and has to be named. A repo whose identity is only inferred
+// from its owner has no brains of its own, so it takes the last branch.
 func askBrains(cfg *projects.Config, here ki.Session, identity string, named []string) []string {
 	brains := []string{scope.Cortex}
 	if len(named) > 0 {
 		return appendNew(brains, named...)
 	}
-	if here.Identity != nil && here.Identity.Name == identity {
+	if here.Identity != nil && here.Identity.Name == identity && !here.OwnerInferred {
 		return appendNew(brains, here.Brains...)
 	}
 	for _, p := range cfg.Projects {

@@ -1,6 +1,39 @@
 package kb
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestResolvePrefersCurrentDuplicate(t *testing.T) {
+	now := time.Now()
+	active := decision("active", "A fact", "active source")
+	superseded := decision("old", " a FACT ", "old source")
+	superseded.InvalidAt = &now
+	other := decision("other", "Another fact", "other source")
+	tests := []struct {
+		name  string
+		facts []Fact
+		want  []Fact
+	}{
+		{"superseded first", []Fact{superseded, other, active}, []Fact{active, other}},
+		{"active first", []Fact{active, other, superseded}, []Fact{active, other}},
+		{"only superseded", []Fact{superseded, other, superseded}, []Fact{superseded, other}},
+		{"single copy", []Fact{superseded, other}, []Fact{superseded, other}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			original := append([]Fact(nil), tt.facts...)
+			if got := Resolve(tt.facts); !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("Resolve() = %+v, want %+v", got, tt.want)
+			}
+			if !reflect.DeepEqual(tt.facts, original) {
+				t.Fatal("Resolve modified its input")
+			}
+		})
+	}
+}
 
 func decision(brain, fact, source string) Fact {
 	return Fact{Brain: brain, Kind: KindDecision, Fact: fact, Source: source}

@@ -6,17 +6,20 @@ import (
 )
 
 // Resolve returns each fact once: a repeat of the same kind and text, however
-// spaced or cased, is dropped. Facts keep their original order; the input is
-// not modified.
+// spaced or cased, is dropped. A current copy takes precedence, at the first
+// copy's position. The input is not modified.
 func Resolve(facts []Fact) []Fact {
 	out := make([]Fact, 0, len(facts))
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for _, f := range facts {
 		key := string(f.Kind) + "|" + normalize(f.Fact)
-		if seen[key] {
+		if i, ok := seen[key]; ok {
+			if !out[i].Current() && f.Current() {
+				out[i] = f
+			}
 			continue
 		}
-		seen[key] = true
+		seen[key] = len(out)
 		out = append(out, f)
 	}
 	return out

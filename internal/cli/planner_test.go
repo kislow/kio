@@ -195,7 +195,7 @@ func TestUnknownLeadingWord(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"agents", []string{"agents"}, []string{`unknown command or agent "agents"`, "agents: claude, codex, agy, cursor-agent, agent", "did you mean `ki agent`?", "after `--`"}},
+		{"agents", []string{"agents"}, []string{`unknown command or agent "agents"`, "agents: claude, codex, agy, vibe, cursor-agent, agent", "did you mean `ki agent`?", "after `--`"}},
 		{"command typo", []string{"delegat"}, []string{"did you mean `ki delegate`?"}},
 		{"nothing close", []string{"zzzzzzzz"}, []string{`unknown command or agent "zzzzzzzz"`, "after `--`"}},
 		{"empty word", []string{""}, []string{`unknown command or agent ""`}},

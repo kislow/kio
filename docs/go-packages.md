@@ -1,10 +1,11 @@
 # Go packages
 
-Most of the harness's Go code is in `internal/` and cannot be imported from another module. Four packages are public, for projects that build on the harness; see the [decision](../decisions/2026-10-25-public-go-packages.md). Import paths start with the module path declared in this repository's `go.mod`, shown here as `<module>`.
+Most of the harness's Go code is in `internal/` and cannot be imported from another module. Five packages are public, for projects that build on the harness; see the [decision](../decisions/2026-10-25-public-go-packages.md). Import paths start with the module path declared in this repository's `go.mod`, shown here as `<module>`.
 
 | Package | What |
 | --- | --- |
 | `<module>/pkg/projects` | Parse and validate `projects.yaml`: projects, identities, ingest rules, brains |
+| `<module>/pkg/approval` | The approval policy: a pure `Evaluate(facts, policy)`, `Gather` with gh, the decision log and the kill switch |
 | `<module>/pkg/scope` | Brain names, families (`client-*`) and scope resolution |
 | `<module>/pkg/config` | The MCP server configuration and token store |
 | `<module>/pkg/sessions` | Versioned agent session mirror wire types and validation |

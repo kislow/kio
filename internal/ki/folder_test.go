@@ -53,6 +53,18 @@ func TestResolveFolder(t *testing.T) {
 	}
 }
 
+func TestResolveFolderIgnoresReposWithOnlyAnInferredIdentity(t *testing.T) {
+	cfg := loadFixture(t)
+	inferred := "https://github.com/client-a/new-repo"
+	if r := Resolve(cfg, inferred, nil); !r.OwnerInferred {
+		t.Fatalf("precondition: %s should infer its owner's identity: %+v", inferred, r)
+	}
+	s, err := ResolveFolder(cfg, []string{inferred}, nil)
+	if err != nil || s.Identity != nil || !s.Unmapped || s.OwnerInferred || !reflect.DeepEqual(s.Brains, []string{"cortex"}) {
+		t.Fatalf("an inferred repo must not give a folder an identity: %+v %v", s, err)
+	}
+}
+
 func TestResolveFolderRefusesSeveralIdentities(t *testing.T) {
 	cfg := loadFixture(t)
 	cfg.Projects[1].Identity = cfg.Identities["personal"]

@@ -408,3 +408,16 @@ func TestApproveReviewWithoutKnowledgeBaseRuns(t *testing.T) {
 		t.Fatalf("no ki-kb tools without a knowledge base:\n%s\n%s", raw, env)
 	}
 }
+
+func TestInteractiveSessionKeepsTmuxEnvironment(t *testing.T) {
+	e := localEnv(t, "https://github.com/work/app")
+	e.app.Environ = func() []string { return []string{"PATH=/bin", "TMUX=/tmp/x,1,0", "TMUX_PANE=%3"} }
+	if err := e.app.Run(context.Background(), []string{"--force", "--agent", "sh", "--", "-c", "true"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"TMUX=/tmp/x,1,0", "TMUX_PANE=%3"} {
+		if !slices.Contains(e.execEnv, want) {
+			t.Fatalf("%s dropped from an interactive session: %v", want, e.execEnv)
+		}
+	}
+}

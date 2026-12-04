@@ -18,7 +18,7 @@ import (
 	"github.com/kislow/kio/pkg/projects"
 )
 
-// fakeWorker is one script installed under three agent names. It records its
+// fakeWorker is one script installed under every agent name. It records its
 // arguments and working directory, prints $RESULT, writes $LAST to Codex's
 // --output-last-message file, and exits with $EXIT.
 const fakeWorker = `#!/bin/sh
@@ -34,6 +34,7 @@ prev=""
 for a in "$@"; do
   if [ "$prev" = "--output-last-message" ] && [ -n "$LAST" ]; then printf '%s\n' "$LAST" > "$a"; fi
   if [ "$prev" = "--mcp-config" ] && [ -n "$COPY_MCP_CONFIG" ]; then cp "$a" "$COPY_MCP_CONFIG"; fi
+  if [ "$prev" = "--output-dir" ] && [ -n "$VIBE_EXPORT" ]; then mkdir -p "$a" && printf '%s\n' "$VIBE_EXPORT" > "$a/export.json"; fi
   prev="$a"
 done
 [ -n "$DIRTY_FILE" ] && printf 'x\n' > "$DIRTY_FILE"
@@ -84,7 +85,7 @@ func newDelegateEnv(t *testing.T) *delegateEnv {
 	gitIn(t, e.repo, "config", "user.name", "Alice")
 	gitIn(t, e.repo, "commit", "-q", "--allow-empty", "-m", "init")
 	bin := filepath.Join(t.TempDir(), "bin")
-	for _, name := range []string{"claude", "codex", "agent", "agy"} {
+	for _, name := range []string{"claude", "codex", "agent", "agy", "vibe"} {
 		write(t, filepath.Join(bin, name), fakeWorker)
 		if err := os.Chmod(filepath.Join(bin, name), 0o700); err != nil {
 			t.Fatal(err)
@@ -286,9 +287,9 @@ func TestDelegateCursorAutoAllowsGitHubAPIOutsideGit(t *testing.T) {
 	}
 }
 
-func TestDelegateAgyRunsHeadlessWithPermissionsSkipped(t *testing.T) {
+func TestDelegateAgyRunsHeadlessInAutoSandbox(t *testing.T) {
 	d := newDelegateEnv(t)
-	d.worker["RESULT"] = `{"conversation_id":"e209","status":"SUCCESS","response":"DONE: hi\n","usage":{"input_tokens":10,"output_tokens":2,"cache_read_tokens":0}}`
+	d.worker["RESULT"] = `{"event":"result","result":{"conversation_id":"e209","status":"SUCCESS","response":"DONE: hi\n","usage":{"input_tokens":10,"output_tokens":2,"cache_read_tokens":0}}}`
 	if err := d.delegate("--agent", "agy", "--model", "gemini-3.8-flash-low", "--task", "t", "--force", "--json"); err != nil {
 		t.Fatal(err)
 	}
@@ -296,8 +297,8 @@ func TestDelegateAgyRunsHeadlessWithPermissionsSkipped(t *testing.T) {
 		t.Fatalf("result %+v", r)
 	}
 	args := d.args(t)
-	want := []string{"--model", "gemini-3.8-flash-low", "--dangerously-skip-permissions", "--output-format", "json", "--print"}
-	if !slices.Equal(args[:len(want)], want) || !strings.HasPrefix(args[len(want)], "t\n\n") {
+	want := []string{"--model", "gemini-3.8-flash-low", "--sandbox", "--dangerously-skip-permissions", "--output-format", "stream-json", "--print"}
+	if !slices.Equal(args[:len(want)], want) || !strings.Contains(args[len(want)], "\n\nt\n\n") {
 		t.Fatalf("args %v", args)
 	}
 }
@@ -394,9 +395,10 @@ func TestDelegateMode(t *testing.T) {
 		{"cursor defaults to its sandbox", "cursor-agent", "", nil, nil, ki.ModeAuto, []string{"--sandbox", "enabled"}, ""},
 		{"cursor keeps the sandbox with an allow-list", "cursor-agent", "", nil, allow, ki.ModeAuto, []string{"--sandbox", "enabled"}, ""},
 		{"cursor explicit skip", "cursor-agent", "skip", nil, nil, ki.ModeSkip, []string{"--force"}, ""},
-		{"agy falls back to skip", "agy", "", nil, nil, ki.ModeSkip, []string{"--dangerously-skip-permissions"}, ""},
-		{"agy defaults to edits with an allow-list", "agy", "", nil, allow, ki.ModeEdits, []string{"--mode", "accept-edits"}, ""},
-		{"agy auto refused", "agy", "auto", nil, allow, "", nil, "agy has no auto mode"},
+		{"agy defaults to auto", "agy", "", nil, nil, ki.ModeAuto, []string{"--sandbox", "--dangerously-skip-permissions"}, ""},
+		{"agy keeps auto with an allow-list", "agy", "", nil, allow, ki.ModeAuto, []string{"--sandbox", "--dangerously-skip-permissions"}, ""},
+		{"agy explicit auto", "agy", "auto", nil, allow, ki.ModeAuto, []string{"--sandbox", "--dangerously-skip-permissions"}, ""},
+		{"agy explicit edits", "agy", "edits", nil, allow, ki.ModeEdits, []string{"--mode", "accept-edits"}, ""},
 		{"explicit skip", "codex", "skip", nil, nil, ki.ModeSkip, []string{"--dangerously-bypass-approvals-and-sandbox"}, ""},
 		{"explicit skip beats the allow-list", "agy", "skip", nil, allow, ki.ModeSkip, []string{"--dangerously-skip-permissions"}, ""},
 		{"claude edits", "claude", "edits", nil, allow, ki.ModeEdits, []string{"--permission-mode", "acceptEdits", "--allowedTools=Bash(git:*)", "--allowedTools=Bash(go:*)"}, ""},
@@ -432,21 +434,21 @@ func TestDelegateMode(t *testing.T) {
 // editsYAML gives the test machine an allow-list.
 const editsYAML = "identities: [work]\ndelegate:\n  allow: [git, go]\n"
 
-func TestDelegateAgyDefaultsToEdits(t *testing.T) {
+func TestDelegateAgyExplicitEdits(t *testing.T) {
 	d := newDelegateEnv(t)
 	write(t, filepath.Join(d.vars["KI_CONFIG_DIR"], "machine.yaml"), editsYAML)
 	settings := filepath.Join(t.TempDir(), "agy", "settings.json")
 	d.vars["KI_AGY_SETTINGS"] = settings
 	write(t, settings, `{"colorScheme":"dark","permissions":{"allow":["command(git)"],"deny":["command(rm)"]}}`)
 	d.worker["RESULT"] = `{"conversation_id":"e7","status":"SUCCESS","response":"DONE: edited\n"}`
-	if err := d.delegate("--agent", "agy", "--task", "t", "--force", "--json"); err != nil {
+	if err := d.delegate("--agent", "agy", "--mode", "edits", "--task", "t", "--force", "--json"); err != nil {
 		t.Fatal(err)
 	}
 	if r := d.result(t); r.Status != ki.JobDone || r.Detail != "edited" {
 		t.Fatalf("result %+v", r)
 	}
 	args := d.args(t)
-	want := []string{"--mode", "accept-edits", "--output-format", "json", "--print"}
+	want := []string{"--mode", "accept-edits", "--output-format", "stream-json", "--print"}
 	if !slices.Equal(args[:len(want)], want) || slices.Contains(args, "--dangerously-skip-permissions") {
 		t.Fatalf("args %v", args)
 	}
@@ -527,8 +529,8 @@ func TestDelegateEditsRefusals(t *testing.T) {
 	}{
 		"no allow-list":       {"identities: [work]\n", "", []string{"--agent", "agy", "--mode", "edits"}, "delegate.allow"},
 		"codex has no edits":  {editsYAML, "", []string{"--agent", "codex", "--mode", "edits"}, "codex has no edits mode"},
-		"bad agy settings":    {editsYAML, "{not json", []string{"--agent", "agy"}, "is not valid JSON"},
-		"wildcard allow-list": {"identities: [work]\ndelegate:\n  allow: ['*']\n", "", []string{"--agent", "agy"}, "wildcards are refused"},
+		"bad agy settings":    {editsYAML, "{not json", []string{"--agent", "agy", "--mode", "edits"}, "is not valid JSON"},
+		"wildcard allow-list": {"identities: [work]\ndelegate:\n  allow: ['*']\n", "", []string{"--agent", "agy", "--mode", "edits"}, "wildcards are refused"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDelegateEnv(t)
@@ -614,6 +616,24 @@ func TestDelegateRoundRobinTakesTurns(t *testing.T) {
 	}
 }
 
+func TestDelegateRoleNeverPicksADisabledProvider(t *testing.T) {
+	d := newDelegateEnv(t)
+	write(t, filepath.Join(d.vars["KI_CONFIG_DIR"], "machine.yaml"),
+		"identities: [work]\nroles:\n  execution:\n    strategy: round-robin\n    providers: [{agent: codex, enabled: false}, claude:sonnet]\n")
+	d.worker["RESULT"] = claudeDone
+	for range 2 {
+		if err := d.delegate("--role", "execution", "--task", "t", "--force", "--json"); err != nil {
+			t.Fatal(err)
+		}
+		if r := d.result(t); r.Provider != "claude" {
+			t.Fatalf("picked %+v", r)
+		}
+	}
+	if s := d.app.Stderr.(*bytes.Buffer).String(); strings.Contains(s, "codex") {
+		t.Fatalf("a disabled provider is not reported on every pick: %s", s)
+	}
+}
+
 func TestDelegateRoleRefusals(t *testing.T) {
 	for name, tc := range map[string]struct {
 		machine string
@@ -626,6 +646,8 @@ func TestDelegateRoleRefusals(t *testing.T) {
 		"no roles defined": {"identities: [work]\n", []string{"--role", "execution"}, "defined: none"},
 		"headless unknown": {"identities: [work]\nroles:\n  execution: {providers: [aider]}\n", nil, "cannot run headless"},
 		"none available":   {"identities: [work]\nroles:\n  execution: {providers: [cursor-agent]}\n", nil, "no provider available"},
+		// A disabled agent is not checked for headless support, so one ki cannot run yet may be listed.
+		"disabled unknown": {"identities: [work]\nroles:\n  execution: {providers: [{agent: aider, enabled: false}, cursor-agent]}\n", nil, "no provider available"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDelegateEnv(t)
@@ -1345,4 +1367,113 @@ func TestResolveCommitIdentityRefusesAnotherIdentity(t *testing.T) {
 	if id, err := resolveCommitIdentity(t.Context(), p); err != nil || id.name != "Alice" || id.email != "Alice@Work.example" {
 		t.Fatalf("identity %+v, %v", id, err)
 	}
+}
+
+const vibeDone = `{"type":"message","role":"user","sessionId":"v1","content":[{"type":"text","text":"t"}]}
+{"type":"effect","sessionId":"v1","title":"file_system.write_file","detail":{"kind":"file_write","input":{"filePath":"a.txt"},"display":{"summary":"Writing a.txt"}},"state":{"status":"completed"}}
+{"type":"message","role":"assistant","sessionId":"v1","content":[{"type":"text","text":"DONE: wrote a.txt"}]}`
+
+const vibeDenied = `{"type":"callback","sessionId":"v2","title":"Approve file_system.bash"}
+{"type":"effect","sessionId":"v2","title":"file_system.bash","detail":{"kind":"shell","input":{"command":"curl -sI https://example.com"}},"state":{"status":"failed","error":{"code":"tool_denied","message":"Tool execution denied by approval callback"}}}
+{"type":"message","role":"assistant","sessionId":"v2","content":[{"type":"text","text":"DONE: command denied"}]}`
+
+func TestDelegateVibe(t *testing.T) {
+	tests := []struct {
+		name, machine, result string
+		vibeConfig            string
+		args                  []string
+		wantArgs              []string
+		wantTools             string
+		status, detail        string
+		note                  string
+	}{
+		{
+			name: "auto by default", result: vibeDone,
+			wantArgs:  []string{"--agent", "smart-approve", "--output", "streaming", "--trust", "--output-dir"},
+			wantTools: `{"bash":{"allowlist":["cd","echo","git diff","git log","git status","tree","whoami","rm","mv","cp","mkdir","touch"]}}`,
+			status:    ki.JobDone, detail: "wrote a.txt",
+		},
+		{
+			name: "auto: a refused call is a note, the worker's line decides", result: vibeDenied,
+			wantArgs:  []string{"--agent", "smart-approve"},
+			wantTools: `{"bash":{"allowlist":["cd","echo","git diff","git log","git status","tree","whoami","rm","mv","cp","mkdir","touch"]}}`,
+			status:    ki.JobDone, detail: "command denied",
+			note: "vibe's smart-approve refused curl -sI https://example.com; the worker went on without them (a command under delegate.allow in machine.yaml runs unclassified)",
+		},
+		{
+			name: "auto runs delegate.allow without the classifier", machine: editsYAML, result: vibeDone, vibeConfig: "[tools.bash]\nallowlist = [\"cd\", \"cat\"]\n",
+			wantArgs:  []string{"--agent", "smart-approve"},
+			wantTools: `{"bash":{"allowlist":["cd","cat","git","go","rm","mv","cp","mkdir","touch"]}}`,
+			status:    ki.JobDone, detail: "wrote a.txt",
+		},
+		{
+			name: "edits keeps the user's list and adds delegate.allow", machine: editsYAML, result: vibeDone, args: []string{"--mode", "edits"}, vibeConfig: "[tools.bash]\nallowlist = [\"cd\", \"cat\"]\n",
+			wantArgs:  []string{"--agent", "accept-edits", "--output", "streaming"},
+			wantTools: `{"bash":{"allowlist":["cd","cat","git","go"]}}`,
+			status:    ki.JobDone, detail: "wrote a.txt",
+		},
+		{
+			name: "a refused command fails the job", machine: editsYAML, result: vibeDenied, args: []string{"--mode", "edits"},
+			wantArgs:  []string{"--agent", "accept-edits"},
+			wantTools: `{"bash":{"allowlist":["cd","echo","git diff","git log","git status","tree","whoami","git","go"]}}`,
+			status:    ki.JobFailed, detail: "vibe refused a command that is not on the allow-list (denied: curl -sI https://example.com); add it under delegate.allow in machine.yaml, or run with --mode auto",
+		},
+		{
+			name: "skip passes no list", result: vibeDone, args: []string{"--mode", "skip"},
+			wantArgs: []string{"--agent", "auto-approve"},
+			status:   ki.JobDone, detail: "wrote a.txt",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newDelegateEnv(t)
+			if tt.machine != "" {
+				write(t, filepath.Join(d.vars["KI_CONFIG_DIR"], "machine.yaml"), tt.machine)
+			}
+			if tt.vibeConfig != "" {
+				d.vars["VIBE_HOME"] = filepath.Join(t.TempDir(), "vibe")
+				write(t, filepath.Join(d.vars["VIBE_HOME"], "config.toml"), tt.vibeConfig)
+			}
+			envFile := filepath.Join(t.TempDir(), "env")
+			d.worker["RESULT"] = tt.result
+			d.worker["ENV_FILE"] = envFile
+			d.worker["VIBE_EXPORT"] = `{"session_id":"v1","outcome":"finished","error":null,"usage":{"input_tokens":120,"output_tokens":7,"cached_input_tokens":80},"cost_usd":0.004}`
+			if err := d.delegate(append([]string{"--agent", "vibe", "--task", "t", "--force", "--json"}, tt.args...)...); err != nil {
+				t.Fatal(err)
+			}
+			r := d.result(t)
+			if r.Status != tt.status || r.Detail != tt.detail || r.Provider != "vibe" || r.Note != tt.note {
+				t.Fatalf("result %s %q (%s) note %q", r.Status, r.Detail, r.Provider, r.Note)
+			}
+			if r.Tokens != (ki.Tokens{Input: 120, Output: 7, CacheRead: 80}) || r.CostUSD != 0.004 || r.Session == "" {
+				t.Fatalf("usage %+v %v %q", r.Tokens, r.CostUSD, r.Session)
+			}
+			args := d.args(t)
+			if !strings.Contains(strings.Join(args, "\x00"), strings.Join(tt.wantArgs, "\x00")) {
+				t.Fatalf("args %v, want %v in them", args, tt.wantArgs)
+			}
+			if p := args[len(args)-2]; p != "-p" || !strings.Contains(args[len(args)-1], "t\n\n") {
+				t.Fatalf("the brief must come last after -p: %v", args[len(args)-2:])
+			}
+			env, err := os.ReadFile(envFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := envValue(string(env), "VIBE_TOOLS"); got != tt.wantTools {
+				t.Fatalf("VIBE_TOOLS = %q, want %q", got, tt.wantTools)
+			}
+			if envValue(string(env), "VIBE_INCLUDE_COMMIT_SIGNATURE") != "false" {
+				t.Fatal("the commit signature is on")
+			}
+		})
+	}
+}
+
+func envValue(env, key string) string {
+	for _, line := range strings.Split(env, "\n") {
+		if v, ok := strings.CutPrefix(line, key+"="); ok {
+			return v
+		}
+	}
+	return ""
 }

@@ -17,6 +17,9 @@ type RoleProvider struct {
 	Available bool   `json:"available"`
 	Health    string `json:"health"`
 	Reason    string `json:"reason,omitempty"`
+	// Disabled is a provider written `enabled: false`: listed, never picked,
+	// so a reader shows it as off rather than as a problem.
+	Disabled bool `json:"disabled,omitempty"`
 	// Ask is whether `ki ask` can run it read-only.
 	Ask bool `json:"ask"`
 }
@@ -47,6 +50,7 @@ func RoleStates(m *Machine, in PickInput) map[string]RoleState {
 			rp := RoleProvider{
 				Agent: p.Agent, Model: p.Model, Health: HealthOK, Ask: AskSupported(p.Agent),
 				Available: in.Installed == nil || in.Installed(p.Agent),
+				Disabled:  p.Disabled,
 			}
 			if rp.Model == "" {
 				rp.Model = m.ModelFor(modelClass(class), p.Agent)

@@ -30,7 +30,7 @@ ki-tools:
   - python3 -m py_compile
   - actionlint
   - ki status
-allowed-tools: mcp__ki-kb__get_context mcp__ki-kb__decisions_for mcp__ki-kb__search Bash(gh pr view *) Bash(gh pr diff *) Bash(gh pr list *) Bash(gh pr checks *) Bash(gh issue view *) Bash(gh repo view *) Bash(gh run list *) Bash(gh run view *) Bash(git fetch origin *) Bash(git show *) Bash(git log *) Bash(git diff *) Bash(git grep *) Bash(git worktree add --detach *) Bash(git worktree remove *) Bash(bash -n *) Bash(shellcheck *) Bash(terraform fmt -check *) Bash(terraform -chdir=* init -backend=false *) Bash(terraform -chdir=* validate*) Bash(helm lint *) Bash(helm template *) Bash(go vet *) Bash(go build *) Bash(python3 -m py_compile *) Bash(actionlint *) Bash(ki status *) Bash(ki vault push *)
+allowed-tools: mcp__ki-kb__get_context mcp__ki-kb__decisions_for mcp__ki-kb__search Bash(gh pr view *) Bash(gh pr diff *) Bash(gh pr list *) Bash(gh pr checks *) Bash(gh issue view *) Bash(gh repo view *) Bash(gh run list *) Bash(gh run view *) Bash(git fetch origin *) Bash(git show *) Bash(git log *) Bash(git diff *) Bash(git grep *) Bash(git worktree add --detach *) Bash(git worktree remove *) Bash(bash -n *) Bash(shellcheck *) Bash(terraform fmt -check *) Bash(terraform -chdir=* init -backend=false *) Bash(terraform -chdir=* validate*) Bash(helm lint *) Bash(helm template *) Bash(go vet *) Bash(go build *) Bash(python3 -m py_compile *) Bash(actionlint *) Bash(ki status *) Bash(ki vault push *) Read
 ---
 
 Review pull request $ARGUMENTS. Without `--post` this is a draft: print it and stop after step 5. With `--post`, post it in step 6.
@@ -47,7 +47,8 @@ Review pull request $ARGUMENTS. Without `--post` this is a draft: print it and s
 
 - The coding standards described in `<harness>/skills/ki-resolve/standards.md` (`harness` from `ki status --json`).
 - The repo's own rules: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, lint configs, and the existing pattern next to the change. A convention is evidence only when you can cite the file and line that states or shows it.
-- Optional, when the `ki-kb` tools are there: `get_context` with the PR title, `decisions_for` on each component the PR changes, `search` for past reviews of similar code to match the user's tone. Skip silently when they are not.
+- Optional, when the `ki-kb` tools are there: `get_context` with the PR title, `decisions_for` on each component the PR changes. Skip silently when they are not.
+- When `~/.config/ki/voice.md` exists, read it before writing any comment; where it disagrees with the inline comment rules below, it wins. Skip silently when it does not exist.
 
 ## 3. Run it
 
@@ -79,16 +80,22 @@ Run what the change touches instead of only reading it, then cite what ran and w
 
 Most reviews do not block: expect about one PR in three. What blocks, and nothing else: a failure you can state in one sentence with its mechanism, introduced by this PR. Typical: it can never succeed; damage goes live before validation; a merge or apply ordering problem that only surfaces at apply; a grant that leaks a secret; an irreversible setting with no recorded decision; the change does not do what its title or ticket is for. Scope the block: when it only bites at a later flag flip or apply, block that step and say merging as inert code is fine.
 
-What does not block: anything not introduced by this PR (mention it once, as such), failures that are loud and low-severity, choices you would have made differently, missing tests alone, doc drift. Formatter-only issues get one line in the review body with the exact command that fixes them.
+What does not block: anything not introduced by this PR (mention it once, as such), failures that are loud and low-severity, choices you would have made differently, missing tests alone, doc drift. Formatter-only issues get one inline comment with the exact command that fixes them.
 
-Before drafting, try to refute each finding against the code at the head commit: state its failure path in one sentence or drop it. When the answer needs a fact you cannot check from here, ask it as a question that names the decision. Keep a short list of what you checked and found fine, so nobody re-derives it.
+Before drafting, try to refute each finding against the code at the head commit: state its failure path in one sentence or drop it. When the answer needs a fact you cannot check from here, ask it as a question that names the decision. Keep a short list of what you checked and found fine, so nobody re-derives it. It goes in the printed draft only, never in the posted review.
 
 ## 5. Draft
 
 Print, and without `--post` stop here:
 
-- **Event**: `REQUEST_CHANGES` only when at least one finding blocks. `APPROVE` when nothing asks for a change and the checks you ran pass (say if CI status could not be read). `COMMENT` otherwise.
-- **Ran**: each check with its result in one line (`shellcheck scripts/x.sh: clean`, `terraform validate infra/dns: 1 error, line 14`), and the checks you could not run.
+- **Event**: `REQUEST_CHANGES` only when at least one finding blocks. `COMMENT` only for an open question that decides the verdict, which you could not settle from here. Everything else is `APPROVE`, non-blocking points included, when the checks you ran pass (say if CI status could not be read).
+- **Ran**: each check with its result in one line (`shellcheck scripts/x.sh: clean`, `terraform validate infra/dns: 1 error, line 14`).
+- **Checked and fine**: the list from step 4, one line per item.
+- **Not run**: the checks you could not run, and why.
+- **After merge**: commands that have to be run by hand once the PR lands, when there are any.
+
+Ran, Checked and fine, Not run and After merge are printed sections for the person deciding whether to post. None of them goes into the review `body` or the `REVIEW-JSON` line, and `--post` never sends them.
+
 - **Inline comments**: `path:line`, then the body. Every point that asks for a change is an inline comment; anchor it on the nearest changed line when the cause sits outside the diff, and say where the cause is.
 - **Review body**.
 - **Review JSON line**: with and without `--post`, directly before the verdict line, one line of its own: `REVIEW-JSON: {"event":"COMMENT","body":"<review body>","comments":[{"path":"dir/file.tf","line":42,"body":"<comment>"}]}`. `event` is `APPROVE`, `COMMENT` or `REQUEST_CHANGES` and matches the verdict line. `body` and every comment `body` are the printed text, JSON-escaped on one line (newlines as `\n`). `line` is the RIGHT-side line of the diff at the head commit, the anchor `--post` uses. A caller posts this line as is, so no other line starts with `REVIEW-JSON:`.
@@ -99,20 +106,31 @@ Inline comment voice:
 - One finding per comment. Open on the fix as an imperative, or on what breaks in plain words. No preamble, no restating the diff, and never open with a verdict such as "This blocks".
 - The mechanism with real identifiers in backticks: variable, resource, API and job names, concrete counts. A line number only where it points somewhere the anchor does not.
 - Evidence: the two or three lines of output that prove it, in a fenced block, or one sentence saying what you ran and what it returned. No tables, no full transcripts.
-- The fix as a code block when it is more than a word, with the real values from the repo, never placeholders. Or name the alternative and its cost ("either X, which ..., or Y, which ...").
-- Around 90 words, rarely past 130; a small point can be two sentences. Short spaced paragraphs. Cut the second example, the follow-up checklist and the exhaustive list of cases.
+- The fix as a code block when it is more than a word, with the real values from the repo, never placeholders. Name an alternative fix only when the first fix has a real cost the author must weigh ("either X, which ..., or Y, which ..."); otherwise give the one fix.
+- Around 90 words, and 130 is a hard ceiling; a small point can be two sentences. Short spaced paragraphs. Cut the second example, the follow-up checklist and the exhaustive list of cases.
 - Peer register, not a report: write it the way you would type it to a colleague, plain words, comma splices and run-ons are fine, a lowercase continuation after a comma is fine, an occasional trailing `....` is fine. Not every sentence needs to be complete or polished, and not every comment has the same shape.
 - Never: em dashes (use a comma, colon or full stop), "I think", "it seems" or hedging adjectives, severity labels (`BLOCK`, `Callout:`, `Nit`), emoji, praise. Name uncertainty exactly ("could not reproduce this on terraform 1.14").
+- A non-blocking comment ends with `not blocking` (lowercase, no period).
 - A blocking comment says what exactly it blocks (the merge, or only the apply or flag flip) in its last sentence, in plain words ("blocking the apply on this one, merging is fine").
 
 Before printing, search the draft for the em dash character and rewrite each one with a comma, colon or full stop.
 
-Review body: the verdict first in one line (how many blockers, how many smaller points); what you ran and verified fine, with specifics; commands to run after merge if any; on a security or bootstrap surface, "second reviewer recommended" with the reason; formatter one-liners. Close a long review with `hope these help`. An approval starts with `LGTM` and one sentence of reason, or `LGTM, second reviewer recommended: <reason>` on a security surface.
+Review body: what the author needs and nothing else, one or two lines, in one of these shapes:
+
+| Event | Body |
+| --- | --- |
+| `APPROVE`, nothing to say | `LGTM` |
+| `APPROVE`, non-blocking points | `LGTM, <point> (see comment)` |
+| `APPROVE`, security or bootstrap surface | `LGTM, second reviewer recommended: <reason>` |
+| `REQUEST_CHANGES` | `<what breaks> (see comment)` |
+| `COMMENT` | the question that decides the verdict |
+
+A non-blocking point on a security or bootstrap surface joins both: `LGTM, <point> (see comment). second reviewer recommended: <reason>`. No "No blockers" opener and no closing sign-off.
 
 ## 6. Post, only with --post, then remember
 
 - Run the self-check again on the final text: no em dash, every comment states its failure path.
-- Post one review: `gh api repos/{owner}/{repo}/pulls/{number}/reviews -X POST --input <json>` with `event`, `body` and `comments` (`path`, `line`, `side: "RIGHT"`, `body`). If GitHub rejects a line, move that comment into the body and submit once more. Report the review URL.
+- Post one review, only the `body` and the inline `comments` from `REVIEW-JSON`, never the printed Ran, Checked and fine, Not run or After merge sections: `gh api repos/{owner}/{repo}/pulls/{number}/reviews -X POST --input <json>` with `event`, `body` and `comments` (`path`, `line`, `side: "RIGHT"`, `body`). If GitHub rejects a line, move that comment into the body and submit once more. Report the review URL.
 - Then save the review as posted, if `ki status --json` shows `identity.vault` and `vault_writable` both true: `$KI_VAULT/reviews/<owner>-<repo>/PR <number> <Short Topic>.md` (Title Case with spaces) with frontmatter `type: pr-review`, `repo`, `pr`, `date`, `verdict`, and `edited: true` if the user changed the draft (otherwise `false`). Then `ki vault push -m "review <owner>/<repo>#<number>"`; if it stops on a conflict, show its message. Skip this silently otherwise.
 
 ## Rules

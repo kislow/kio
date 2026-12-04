@@ -16,6 +16,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 
+	"github.com/kislow/kio/pkg/approval"
 	"github.com/kislow/kio/pkg/scope"
 )
 
@@ -74,6 +75,8 @@ type Project struct {
 	// Bulk projects are off-peak only: the kb worker holds their ingest back
 	// in peak windows and on a low provider balance, and syncs them last.
 	Bulk bool
+	// Approve is the project's approval policy, nil when the file has no approve block.
+	Approve *approval.Policy
 }
 
 // Workspace is a named view over projects, brains, a board, and vault folders.
@@ -136,6 +139,8 @@ type rawProject struct {
 	Ingest   []rawRule `yaml:"ingest"`
 	Board    string    `yaml:"board"`
 	Bulk     bool      `yaml:"bulk"`
+
+	Approve *approval.Policy `yaml:"approve"`
 
 	VaultFolders []string `yaml:"vault_folders"`
 }
@@ -229,12 +234,10 @@ func Parse(data []byte) (*Config, error) {
 		if len(rp.Brains) == 0 {
 			return nil, invalid("%s: brains must be a non-empty list", where)
 		}
-		inScope := map[string]bool{scope.Cortex: true}
 		for _, b := range rp.Brains {
 			if !scope.ValidName(b) {
 				return nil, invalid("%s: invalid brain name %q", where, b)
 			}
-			inScope[b] = true
 		}
 
 		if len(rp.Ingest) > 0 && !ident.Ingest {
@@ -245,9 +248,6 @@ func Parse(data []byte) (*Config, error) {
 		for _, r := range rp.Ingest {
 			if r.Path == "" || !scope.ValidName(r.Brain) {
 				return nil, invalid("%s: ingest rules need a path and a valid brain", where)
-			}
-			if !inScope[r.Brain] {
-				return nil, invalid("%s: ingest brain %q is not in brains", where, r.Brain)
 			}
 			if path.IsAbs(r.Path) || containsDotDot(r.Path) {
 				return nil, invalid("%s: ingest path %q must stay inside the repo", where, r.Path)
@@ -269,11 +269,31 @@ func Parse(data []byte) (*Config, error) {
 			}
 			seenFolders[f] = true
 		}
+		if rp.Approve != nil {
+			if err := rp.Approve.Validate(); err != nil {
+				return nil, invalid("%s: approve: %v", where, err)
+			}
+		}
 		cfg.Projects = append(cfg.Projects, Project{
 			Name: rp.Name, Repo: repo, Branch: branch, Identity: ident,
 			Brains: rp.Brains, Ingest: rules, Board: rp.Board, Bulk: rp.Bulk,
-			VaultFolders: rp.VaultFolders,
+			VaultFolders: rp.VaultFolders, Approve: rp.Approve,
 		})
+	}
+	// An ingest rule may feed a brain the project does not read, but the brain
+	// must be one some project reads, so a typo cannot create a new graph.
+	known := map[string]bool{scope.Cortex: true}
+	for _, p := range cfg.Projects {
+		for _, b := range p.Brains {
+			known[b] = true
+		}
+	}
+	for _, p := range cfg.Projects {
+		for _, r := range p.Ingest {
+			if !known[r.Brain] {
+				return nil, invalid("project %q: ingest brain %q is not in the brains of any project", p.Name, r.Brain)
+			}
+		}
 	}
 	if err := validateWorkspaces(raw.Workspaces, cfg); err != nil {
 		return nil, err

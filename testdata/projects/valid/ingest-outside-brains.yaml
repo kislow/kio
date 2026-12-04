@@ -1,0 +1,14 @@
+identities:
+  personal: {github_user: alice, email: me@example.com, credential: personal, ingest: true}
+projects:
+  - name: vault
+    repo: https://github.com/alice/vault
+    identity: personal
+    brains: [cortex, voice]
+    ingest:
+      - {path: notes/, brain: voice}
+      - {path: work/, brain: acme}
+  - name: acme
+    repo: https://github.com/alice/acme
+    identity: personal
+    brains: [acme]

@@ -357,3 +357,38 @@ func TestSkillWithVaultWriteGetsTheWritingServerOnlyOnAClone(t *testing.T) {
 		})
 	}
 }
+
+func TestSkillRunChecksTheCommitEmailOnlyForSkillsThatCanWrite(t *testing.T) {
+	tests := []struct {
+		name, skill, body string
+		wantFail          bool
+	}{
+		{"read-only", "summary", readOnlySkill, false},
+		{"write-capable", "ptal", writingSkill, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newAskEnv(t, "identities: [work]\nroles:\n  writing:\n    providers: [claude:opus]\n  execution:\n    providers: [claude:sonnet]\n")
+			d.addSkill(t, tc.skill, tc.body)
+			d.worker["RESULT"] = claudeAnswer("DONE: ok")
+			gitIn(t, d.repo, "config", "user.email", "someone-else@example.com")
+			err := d.skillRun(tc.skill, "main", "--repo", d.repo, "--json")
+			if err != nil && !tc.wantFail {
+				t.Fatalf("a read-only skill failed on a mismatched git user.email: %v", err)
+			}
+			r := d.skillResult(t)
+			if tc.wantFail {
+				if err == nil || r.Status != ki.JobFailed || !strings.Contains(r.Detail, "belongs to identity") {
+					t.Fatalf("a write-capable skill ran with a mismatched git user.email: %v, %+v", err, r)
+				}
+				return
+			}
+			if r.Status != ki.JobDone {
+				t.Fatalf("result %+v", r)
+			}
+			if got := git(t.Context(), d.repo, "config", "--local", "user.email"); got != "someone-else@example.com" {
+				t.Errorf("the run changed user.email to %q", got)
+			}
+		})
+	}
+}

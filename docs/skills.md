@@ -98,6 +98,10 @@ The printed review always ends with one `VERDICT: APPROVE`, `VERDICT: COMMENT` o
 
 Directly before the verdict line, with and without `--post`, it prints one `REVIEW-JSON: {"event":...,"body":...,"comments":[{"path":...,"line":...,"body":...}]}` line: the review as the payload `--post` would send. `event` matches the verdict, `body` and each comment `body` are the printed text JSON-escaped on one line, and `line` is the RIGHT-side line at the head commit. A caller that shows the draft can post that line on the user's word without running the review again.
 
+The posted review carries only what the author acts on: a body of one or two lines (`LGTM`, `LGTM, <point> (see comment)`, `LGTM, second reviewer recommended: <reason>`, or `<what breaks> (see comment)` for a block) and the inline comments, about 90 words each with 130 as a hard ceiling. A non-blocking comment ends with `not blocking`. What ran, what was checked and found fine, what could not run and what to do after merge are printed in the draft for the person deciding whether to post; they are never in the body or the `REVIEW-JSON` line.
+
+The event follows the findings: non-blocking points `APPROVE`, `REQUEST_CHANGES` only when a finding blocks, `COMMENT` only for an open question that decides the verdict.
+
 Headless, `ki skill run ki-review <pr> --checkout <pr>` runs the draft on the agent the `judgement` role picks, allowed only the read and check commands its `ki-tools` lists. Posting needs the caller to add the tools: `ki skill run ki-review --checkout <pr> --allow "gh api" -- <pr> --post`.
 
 ```mermaid
@@ -237,7 +241,7 @@ flowchart TB
 
 The model does not learn; what it retrieves does.
 
-1. **Your edits become examples.** `/ki-review` saves each posted review with `edited: true` when you changed the draft, and future reviews retrieve your corrected wording. Unedited approvals count less, so the tone does not drift toward the agent's.
+1. **Your edits become rules.** `/ki-review` saves each posted review with `edited: true` when you changed the draft, as a record. Wording you want repeated goes into your style guide, `~/.config/ki/voice.md`, which `/ki-review`, `/ki-recap` and `/ki-address` read before they write as you.
 2. **Decisions become checks.** Each `/ki-decision` record is a rule the next `/ki-resolve` follows and the next `/ki-review` enforces.
 3. **Incidents become shortcuts.** Each `/ki-debug` incident note lets the next debug session start from the known cause.
 4. **Superseded rules stop firing.** Graphiti marks replaced facts invalid, and context packs drop them.
@@ -255,6 +259,7 @@ The model does not learn; what it retrieves does.
 | Needs | For |
 | --- | --- |
 | A session started with `ki` (Claude Code, Codex) or a repo set up with `ki cursor` | The `ki-kb` MCP tools and, outside Cursor, the right `GH_TOKEN` |
+| `~/.config/ki/voice.md` (optional): rules plus verbatim examples of your own emails, messages and review comments | `/ki-review`, `/ki-recap` and `/ki-address` writing in your tone; skipped when absent |
 | `KI_VAULT` in your shell profile, pointing at a git clone of the vault repo | Saving reviews, decisions and incident notes, pushed with `ki vault push` |
 | `board:` on the project in `projects.yaml` (optional) | Moving cards and adding issues; every skill works without one |
 | `gh auth refresh -s project` once per account | Writing to GitHub Projects, only with a board |

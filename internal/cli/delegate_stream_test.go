@@ -149,18 +149,19 @@ func TestDelegateWarnsWhenAWorkerGoesSilent(t *testing.T) {
 	}
 }
 
-func TestDelegateAgyHasNothingToStream(t *testing.T) {
+func TestDelegateAgyStreamsProgress(t *testing.T) {
 	d := newDelegateEnv(t)
-	d.worker["RESULT"] = `{"conversation_id":"e2","status":"SUCCESS","response":"DONE: hi"}`
+	d.worker["RESULT"] = `{"event":"init","conversation_id":"e2"}` + "\n" +
+		`{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"go test ./..."}}}}` + "\n" +
+		`{"event":"result","result":{"conversation_id":"e2","status":"SUCCESS","response":"DONE: hi"}}`
 	app := *d.app
 	stderr := &lockedBuffer{}
-	app.Stdout, app.Stderr, app.StallAfter = &bytes.Buffer{}, stderr, time.Millisecond
-	d.worker["SLEEP"] = "0.3"
-	if err := app.Run(context.Background(), []string{"delegate", "--task", "t", "--force", "--agent", "agy", "--mode", "skip"}); err != nil {
+	app.Stdout, app.Stderr = &bytes.Buffer{}, stderr
+	if err := app.Run(context.Background(), []string{"delegate", "--task", "t", "--force", "--agent", "agy", "--mode", "auto"}); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(stderr.String(), "no event") {
-		t.Fatalf("agy prints once at the end; a stall warning is noise:\n%s", stderr.String())
+	if !strings.Contains(stderr.String(), "agy  run_command go test ./...") {
+		t.Fatalf("expected agy tool progress on stderr:\n%s", stderr.String())
 	}
 }
 

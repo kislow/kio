@@ -27,6 +27,8 @@ func TestLoadMachineRoles(t *testing.T) {
       - codex:gpt-5-mini
       - {agent: claude, model: sonnet, weight: 2, daily_jobs: 20}
       - agy
+      - {agent: cursor-agent, weight: 2, daily_jobs: 25, enabled: false}
+      - {agent: vibe, enabled: true}
   search:
     providers: [claude:haiku]
   writing:
@@ -40,6 +42,8 @@ func TestLoadMachineRoles(t *testing.T) {
 			{Agent: "codex", Model: "gpt-5-mini", Weight: 1},
 			{Agent: "claude", Model: "sonnet", Weight: 2, DailyJobs: 20},
 			{Agent: "agy", Weight: 1},
+			{Agent: "cursor-agent", Weight: 2, DailyJobs: 25, Disabled: true},
+			{Agent: "vibe", Weight: 1},
 		}},
 		"search":  {Strategy: StrategyOrdered, Providers: []Provider{{Agent: "claude", Model: "haiku", Weight: 1}}},
 		"writing": {Strategy: StrategyOrdered, Providers: []Provider{{Agent: "claude", Model: "haiku", Weight: 1}, {Agent: "agent", Weight: 1}}},
@@ -60,6 +64,7 @@ func TestLoadMachineRoles(t *testing.T) {
 	for name, content := range map[string]string{
 		"unknown role":    "roles:\n  thinking: {providers: [claude]}\n",
 		"bad strategy":    "roles:\n  execution: {strategy: cheapest, providers: [claude]}\n",
+		"least_used typo": "roles:\n  execution: {strategy: least_used, providers: [claude]}\n",
 		"no providers":    "roles:\n  execution: {strategy: ordered}\n",
 		"empty providers": "roles:\n  execution: {providers: []}\n",
 		"bad agent":       "roles:\n  execution: {providers: ['bad agent:x']}\n",
@@ -67,10 +72,68 @@ func TestLoadMachineRoles(t *testing.T) {
 		"negative":        "roles:\n  execution: {providers: [{agent: claude, weight: -1}]}\n",
 		"duplicate":       "roles:\n  execution: {providers: [claude:sonnet, claude:sonnet]}\n",
 		"unknown key":     "roles:\n  execution: {providers: [{agent: claude, cap: 3}]}\n",
+		"all disabled":    "roles:\n  execution: {providers: [{agent: claude, enabled: false}]}\n",
+		"enabled no bool": "roles:\n  execution: {providers: [{agent: claude, enabled: maybe}]}\n",
 	} {
 		if _, err := loadRoles(t, content); err == nil {
 			t.Errorf("%s must be refused", name)
 		}
+	}
+}
+
+func TestLeastUsedPicksTheSubscriptionFurthestUnderPace(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	claude := Provider{Agent: "claude", Model: "sonnet", Weight: 2}
+	codex := Provider{Agent: "codex", Weight: 2}
+	vibe := Provider{Agent: "vibe", Weight: 1}
+	cursor := Provider{Agent: "cursor-agent", Weight: 1, Disabled: true}
+	role := Role{Strategy: StrategyLeastUsed, Providers: []Provider{claude, codex, vibe, cursor}}
+	names := func(ps []Provider) []string {
+		out := make([]string, 0, len(ps))
+		for _, p := range ps {
+			out = append(out, p.Name())
+		}
+		return out
+	}
+	all := func(string) bool { return true }
+	job := func(agent string) Result {
+		return Result{Provider: agent, Role: "execution", Status: JobDone, Started: now.Add(-time.Hour)}
+	}
+	tests := []struct {
+		name   string
+		scores map[string]float64
+		ledger []Result
+		want   []string
+	}{
+		{"lowest score first", map[string]float64{"claude": 5, "codex": -12, "vibe": -26}, nil, []string{"vibe", "codex", "claude:sonnet"}},
+		{"no reading counts as on pace", map[string]float64{"codex": 3, "vibe": -1}, nil, []string{"vibe", "claude:sonnet", "codex"}},
+		// Equal scores keep the weighted turn order: claude, claude, codex, codex, vibe.
+		{"ties take turns, first turn", nil, nil, []string{"claude:sonnet", "codex", "vibe"}},
+		{"ties take turns, third turn", nil, []Result{job("claude"), job("claude")}, []string{"codex", "vibe", "claude:sonnet"}},
+		{"under a point apart is a tie", map[string]float64{"claude": 0.4, "codex": -0.3}, []Result{job("claude"), job("claude")}, []string{"codex", "vibe", "claude:sonnet"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			try, skipped := Candidates(PickInput{Role: "execution", R: role, Ledger: tt.ledger, Now: now, Installed: all, Scores: tt.scores})
+			if got := names(try); !reflect.DeepEqual(got, tt.want) || len(skipped) != 0 {
+				t.Errorf("try %v skipped %v, want %v", got, skipped, tt.want)
+			}
+		})
+	}
+	// Skips still apply: the lowest score is passed over while it is tripped.
+	ledger := []Result{{Provider: "vibe", Role: "execution", Status: JobLaunchFailed, Started: now.Add(-time.Minute)}}
+	try, skipped := Candidates(PickInput{Role: "execution", R: role, Ledger: ledger, Now: now, Installed: all, Scores: map[string]float64{"vibe": -30}})
+	if len(try) == 0 || try[0].Agent == "vibe" || len(skipped) != 1 || skipped[0].Provider.Agent != "vibe" {
+		t.Errorf("tripped vibe: try %v skipped %v", names(try), skipped)
+	}
+	m, err := loadRoles(t, "roles:\n  execution:\n    strategy: least-used\n    providers: [claude:sonnet, codex]\n")
+	if err != nil || m.Roles["execution"].Strategy != StrategyLeastUsed {
+		t.Fatalf("least-used in machine.yaml: %v %+v", err, m)
+	}
+	if content := RenderMachine(*m); !strings.Contains(content, "strategy: least-used") {
+		t.Errorf("render:\n%s", content)
 	}
 }
 
@@ -81,6 +144,7 @@ func TestRenderMachineRolesRoundTrip(t *testing.T) {
 			{Agent: "codex", Model: "gpt-5-mini", Weight: 1},
 			{Agent: "claude", Model: "sonnet", Weight: 3, DailyJobs: 20},
 			{Agent: "agy", Weight: 1, DailyJobs: 5},
+			{Agent: "cursor-agent", Weight: 1, Disabled: true},
 		}},
 		"writing": {Strategy: StrategyOrdered, Providers: []Provider{{Agent: "claude", Model: "haiku", Weight: 1}}},
 	}}
@@ -96,7 +160,7 @@ func TestRenderMachineRolesRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(got.Roles, m.Roles) {
 		t.Fatalf("got %+v\n%s", got.Roles, content)
 	}
-	if !strings.Contains(content, "      - codex:gpt-5-mini\n") || !strings.Contains(content, "{agent: claude, model: sonnet, weight: 3, daily_jobs: 20}") {
+	if !strings.Contains(content, "      - codex:gpt-5-mini\n") || !strings.Contains(content, "{agent: claude, model: sonnet, weight: 3, daily_jobs: 20}") || !strings.Contains(content, "      - {agent: cursor-agent, enabled: false}\n") {
 		t.Fatalf("render:\n%s", content)
 	}
 	example := RenderMachine(Machine{Identities: []string{"personal"}})
@@ -219,6 +283,21 @@ func TestCandidates(t *testing.T) {
 			all,
 			[]string{"claude:sonnet"},
 			[]string{"codex:gpt-5-mini: launch failed 1m ago"},
+		},
+		"disabled is left out without a skip line": {
+			Role{StrategyOrdered, []Provider{{Agent: "codex", Model: "gpt-5-mini", Weight: 1, Disabled: true}, claude}},
+			nil,
+			all,
+			[]string{"claude:sonnet"},
+			nil,
+		},
+		"disabled takes no round-robin turns": {
+			// Turn 1 of the cycle claude, cursor, agy would be cursor's; without it the cycle is claude, agy.
+			Role{StrategyRoundRobin, []Provider{claude, {Agent: "cursor-agent", Weight: 1, Disabled: true}, agy}},
+			[]Result{job("claude", "sonnet", JobDone, time.Hour, "execution")},
+			all,
+			[]string{"agy", "claude:sonnet"},
+			nil,
 		},
 		"nothing left": {Role{StrategyOrdered, []Provider{codex}}, nil, func(string) bool { return false }, []string{}, []string{"codex:gpt-5-mini: not on PATH"}},
 	} {

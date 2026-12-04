@@ -72,6 +72,48 @@ class _RawRule(_Strict):
     brain: Text
 
 
+class _RawReviewer(_Strict):
+    name: Text
+    logins: list[Text] = Field(min_length=1)
+    marker: str = ""
+    clear: Text
+    needs_person: Text
+    commit: Text
+
+
+class _RawGate(_Strict):
+    command: list[Text] = Field(min_length=1)
+    timeout: str = ""
+
+
+class _RawHardStops(_Strict):
+    paths: list[Text] = Field(default_factory=list)
+    reasons: list[Text] = Field(default_factory=list)
+
+    @field_validator("paths", "reasons", mode="before")
+    @classmethod
+    def _none_is_empty(cls, value: object) -> object:
+        return [] if value is None else value
+
+
+class _RawApprove(_Strict):
+    mode: str | None = None
+    reviewers: list[_RawReviewer] = Field(default_factory=list)
+    gate: _RawGate | None = None
+    hard_stops: _RawHardStops = Field(default_factory=_RawHardStops)
+    daily_cap: int | None = None
+
+    @field_validator("reviewers", mode="before")
+    @classmethod
+    def _none_is_empty(cls, value: object) -> object:
+        return [] if value is None else value
+
+    @field_validator("hard_stops", mode="before")
+    @classmethod
+    def _none_is_default(cls, value: object) -> object:
+        return {} if value is None else value
+
+
 class _RawProject(_Strict):
     name: Text
     repo: Text
@@ -82,6 +124,7 @@ class _RawProject(_Strict):
     board: str | None = None
     bulk: bool = False
     vault_folders: list[Text] = Field(default_factory=list)
+    approve: _RawApprove | None = None
 
     @field_validator("ingest", mode="before")
     @classmethod
@@ -141,6 +184,29 @@ class IngestRule:
 
 
 @dataclass(frozen=True)
+class ApproveReviewer:
+    name: str
+    logins: tuple[str, ...]
+    marker: str
+    clear: str
+    needs_person: str
+    commit: str
+
+
+@dataclass(frozen=True)
+class ApprovePolicy:
+    """The approve block of a project; pkg/approval in Go evaluates it."""
+
+    mode: str
+    reviewers: tuple[ApproveReviewer, ...]
+    gate_command: tuple[str, ...] | None
+    gate_timeout: str
+    hard_stop_paths: tuple[str, ...]
+    hard_stop_reasons: tuple[str, ...]
+    daily_cap: int | None
+
+
+@dataclass(frozen=True)
 class Project:
     name: str
     repo: str
@@ -153,6 +219,7 @@ class Project:
     board: str | None = None
     bulk: bool = False
     vault_folders: tuple[str, ...] = ()
+    approve: ApprovePolicy | None = None
 
     def brain_for(self, rel_path: str) -> str | None:
         """Brain a repo-relative file belongs to; the longest matching rule wins."""
@@ -245,13 +312,77 @@ def _rules(rp: _RawProject, identity: Identity, where: str) -> tuple[IngestRule,
     rules = []
     for rule in rp.ingest:
         graph_for(rule.brain)
-        if rule.brain not in rp.brains and rule.brain != CORTEX:
-            raise ConfigError(f"{where}: ingest brain {rule.brain!r} is not in 'brains'")
         p = PurePosixPath(rule.path)
         if p.is_absolute() or ".." in p.parts:
             raise ConfigError(f"{where}: ingest path {rule.path!r} must stay inside the repo")
         rules.append(IngestRule(path=rule.path, brain=rule.brain))
     return tuple(rules)
+
+
+_MODES = {"", "manual", "assisted", "trusted"}
+_DURATION = re.compile(r"^(?:\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))+$")
+# Python's re takes these, Go's RE2 does not: refuse them so both validators agree.
+_NOT_RE2 = re.compile(r"\(\?<?[=!]|\\[1-9]")
+
+
+def _pattern(value: str, where: str, field: str, groups: int = 0) -> None:
+    if _NOT_RE2.search(value):
+        raise ConfigError(f"{where}: {field} uses a lookaround or backreference, which RE2 lacks")
+    try:
+        compiled = re.compile(value)
+    except re.error as err:
+        raise ConfigError(f"{where}: {field} is not a valid pattern: {err}") from None
+    if compiled.groups < groups:
+        raise ConfigError(f"{where}: {field} needs a capture group around the sha")
+
+
+def _approve(rp: _RawApprove | None, where: str) -> ApprovePolicy | None:
+    if rp is None:
+        return None
+    where = f"{where}: approve"
+    if rp.mode not in _MODES and rp.mode is not None:
+        raise ConfigError(f"{where}: mode {rp.mode!r} is not manual, assisted or trusted")
+    if rp.daily_cap is not None and rp.daily_cap < 0:
+        raise ConfigError(f"{where}: daily_cap must not be negative")
+    names: set[str] = set()
+    for i, r in enumerate(rp.reviewers):
+        at = f"{where}: reviewers[{i}]"
+        if not r.name.strip() or r.name in names:
+            raise ConfigError(f"{at}: name is required and must be unique")
+        names.add(r.name)
+        if any(not login.strip() for login in r.logins):
+            raise ConfigError(f"{at}: logins must be a non-empty list of logins")
+        _pattern(r.clear, at, "clear")
+        _pattern(r.needs_person, at, "needs_person")
+        _pattern(r.commit, at, "commit", groups=1)
+    if rp.gate is not None:
+        if not rp.gate.command[0].strip():
+            raise ConfigError(f"{where}: gate: command is required")
+        program = rp.gate.command[0]
+        if "/" in program and not program.startswith("/"):
+            raise ConfigError(
+                f"{where}: gate: command {program!r} must be an absolute path or a bare name "
+                "looked up on PATH, not a relative path"
+            )
+        timeout = rp.gate.timeout
+        if timeout and (not _DURATION.match(timeout) or not any(c in "123456789" for c in timeout)):
+            raise ConfigError(f"{where}: gate: timeout {timeout!r}: use a duration like 2m")
+    if any(not glob.strip() for glob in rp.hard_stops.paths):
+        raise ConfigError(f"{where}: hard_stops: paths must not hold an empty glob")
+    for reason in rp.hard_stops.reasons:
+        _pattern(reason, where, "hard_stops reason")
+    return ApprovePolicy(
+        mode=rp.mode or "manual",
+        reviewers=tuple(
+            ApproveReviewer(r.name, tuple(r.logins), r.marker, r.clear, r.needs_person, r.commit)
+            for r in rp.reviewers
+        ),
+        gate_command=tuple(rp.gate.command) if rp.gate else None,
+        gate_timeout=rp.gate.timeout if rp.gate else "",
+        hard_stop_paths=tuple(rp.hard_stops.paths),
+        hard_stop_reasons=tuple(rp.hard_stops.reasons),
+        daily_cap=rp.daily_cap,
+    )
 
 
 def _workspaces(
@@ -391,8 +522,18 @@ def parse(text: str) -> Config:
                 board=rp.board,
                 bulk=rp.bulk,
                 vault_folders=tuple(rp.vault_folders),
+                approve=_approve(rp.approve, where),
             )
         )
+    # An ingest rule may feed a brain the project does not read, but the brain
+    # must be one some project reads, so a typo cannot create a new graph.
+    known = {CORTEX}.union(*(p.brains for p in projects))
+    for p in projects:
+        for r in p.ingest:
+            if r.brain not in known:
+                raise ConfigError(
+                    f"project {p.name!r}: ingest brain {r.brain!r} is in no project's brains"
+                )
     workspaces = _workspaces(raw, projects, sensitive)
     return Config(
         sensitive_brains=sensitive,

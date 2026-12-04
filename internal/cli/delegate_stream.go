@@ -89,16 +89,17 @@ func (s *eventStream) Write(b []byte) (int, error) {
 	}
 }
 
-// noteResult remembers the first result event, the one that ends a Claude Code
-// or Cursor stream.
+// noteResult remembers the first result event, the one that ends a Claude Code,
+// Cursor or agy stream.
 func (s *eventStream) noteResult(line []byte) {
 	if !s.resultAt.IsZero() || !bytes.Contains(line, []byte(`"result"`)) {
 		return
 	}
 	var ev struct {
-		Type string `json:"type"`
+		Type  string `json:"type"`
+		Event string `json:"event"`
 	}
-	if json.Unmarshal(line, &ev) == nil && ev.Type == "result" {
+	if json.Unmarshal(line, &ev) == nil && (ev.Type == "result" || ev.Event == "result") {
 		s.resultAt = s.now()
 	}
 }

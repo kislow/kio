@@ -72,6 +72,8 @@ func TestProgressLines(t *testing.T) {
 		"codex started message":      {"codex", `{"type":"item.started","item":{"type":"agent_message"}}`, nil},
 		"long text is clipped":       {"claude", `{"type":"assistant","message":{"content":[{"type":"text","text":"` + string(bytes.Repeat([]byte("x"), 300)) + `"}]}}`, []string{"message: " + string(bytes.Repeat([]byte("x"), 99)) + "…"}},
 		"codex command without wrap": {"codex", `{"type":"item.started","item":{"type":"command_execution","command":"ls"}}`, []string{"run ls"}},
+		"agy tool call":              {"agy", `{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"go test ./..."}}}}`, []string{"run_command go test ./..."}},
+		"agy finished tool skipped":  {"agy", `{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"run_command"}}`, nil},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -111,7 +113,7 @@ func TestCursorResultEventEndsTheStream(t *testing.T) {
 {"type":"result","subtype":"success","is_error":false,"result":"DONE: hi","session_id":"488f","usage":{"inputTokens":8519,"outputTokens":454,"cacheReadTokens":6016}}`
 	got := ParseOutput("cursor-agent", ModeAuto, []byte(stream), "")
 	want := Outcome{Last: "DONE: hi", Session: "488f", Tokens: Tokens{Input: 8519, Output: 454, CacheRead: 6016}}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 	if lines := progressOf([]byte(stream)); !reflect.DeepEqual(lines, []string{"message: DONE: hi"}) {
@@ -130,7 +132,7 @@ func TestStreamWithoutResultHasNoMessage(t *testing.T) {
 
 func TestStreamsAndClock(t *testing.T) {
 	t.Parallel()
-	for agent, want := range map[string]bool{"claude": true, "/bin/codex": true, "cursor-agent": true, "agent": true, "agy": false} {
+	for agent, want := range map[string]bool{"claude": true, "/bin/codex": true, "cursor-agent": true, "agent": true, "agy": true, "vibe": true} {
 		if Streams(agent) != want {
 			t.Errorf("Streams(%s) = %v", agent, !want)
 		}

@@ -89,16 +89,32 @@ func permissionsFor(agent string) (permissions, bool) {
 		}, true
 	case "agy":
 		return permissions{
-			// agy (Antigravity's CLI) prompts by default. Its --mode auto depends on the
-			// account and silently falls back to prompting, which headless mode turns into
-			// auto-denied tools, so ki does not offer it: a mode must mean what it says.
-			// Its allow-list lives in its settings file (EnsureAgyAllow), not in flags.
+			// agy (Antigravity's CLI) prompts by default. Its native --mode auto is
+			// plan-gated and silently falls back to prompting when unavailable, so auto
+			// runs agy in its OS sandbox with tool approval skipped (like Codex's
+			// workspace-write + network access), while skip runs unsandboxed.
+			// Edits mode keeps its allow-list in agy's settings file (EnsureAgyAllow).
 			modes: map[Mode][]string{
 				ModeAsk:   {},
+				ModeAuto:  {"--sandbox", "--dangerously-skip-permissions"},
 				ModeEdits: {"--mode", "accept-edits"},
 				ModeSkip:  {"--dangerously-skip-permissions"},
 			},
-			owned: []string{"--mode", "--dangerously-skip-permissions"},
+			owned: []string{"--mode", "--sandbox", "--dangerously-skip-permissions"},
+		}, true
+	case "vibe":
+		return permissions{
+			// Vibe's agent profiles (vibe 3.1). smart-approve classifies each call with
+			// a model and prompts only for risky ones, as Claude Code's auto mode does.
+			// accept-edits runs shell commands on the bash allow-list only. A worker
+			// gets the user's list plus delegate.allow through VIBE_TOOLS (VibeAllowTools).
+			modes: map[Mode][]string{
+				ModeAsk:   {"--agent", "ask"},
+				ModeAuto:  {"--agent", "smart-approve"},
+				ModeEdits: {"--agent", "accept-edits"},
+				ModeSkip:  {"--agent", "auto-approve"},
+			},
+			owned: []string{"--agent", "--auto-approve", "--yolo", "--smart-approve"},
 		}, true
 	}
 	return permissions{}, false

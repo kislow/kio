@@ -15,7 +15,7 @@ flowchart TB
         s2["Ungranted brain requested = error, not a silent drop"]
         s3["Sensitive brains only when named, separate sensitive token"]
         s4["Sensitive access audit-logged: token, brain, tool; never the query"]
-        s5["Unmapped repo: ki refuses, or cortex only with --force"]
+        s5["Unmapped repo: owner's single identity with cortex only, else ki refuses, or cortex only with --force"]
         s6["Machine file: ki acts only as the identities this laptop carries"]
         s7["decisions_for and search brains narrow only; a name outside the resolved scope is an error"]
     end
@@ -50,7 +50,7 @@ flowchart TB
 | Fixed-message errors | `_safe_error` in `kb/src/ki_kb/activities.py` | Temporal sees project, error type and (non-sensitive only) path; the rest stays in the pod log |
 | Stranded graphs | `load_projects` in `kb/src/ki_kb/activities.py`, `ki_kb.admin forget-stranded` | Every sync stops until a graph that is no longer served is cleaned up |
 | Identities that may not be ingested | `ingest: false` in both validators | Config rejected |
-| Unmapped repos | `ki` | Refuses; `--force` gives cortex only |
+| Unmapped repos | `Resolve` in `internal/ki/ki.go` | Refused unless every project under the repo's owner (host and owner) belongs to one identity; then that identity with cortex only (plus `--brain`), through the same identity, machine and token checks. `--force` gives cortex only |
 | Default-deny network | `deploy/network-policy.yaml`, `deploy/check.py` | CI fails without it; pods reach only what a rule opens |
 | A ki-mcp consumer reaches ki-mcp only | `ki-mcp-from-consumers` in `deploy/network-policy.yaml`, `check_consumers` in `deploy/check.py` | CI fails if any policy, directly or through a broad selector, an `ipBlock` over private ranges or a rule without peers or ports, lets a consumer reach FalkorDB, kb-query, the worker or any harness pod other than ki-mcp on 8787, or gives a consumer egress beyond that, DNS in `kube-system` and the internet on 22 and 443 |
 | Released images only | `deploy/check.py` | CI fails on `:main`, `:latest` or a SHA tag; image names start with `kio`, plus any prefixes listed in `KI_IMAGE_PREFIXES` (comma-separated, `[a-z0-9-]+`) |
@@ -81,7 +81,7 @@ A key such as `secretsManagerName` is skipped by its last word, so a real creden
 
 ## Security material has its own brain
 
-Findings, pentest results, security incidents and how each was fixed live in the `security` brain, fed by the vault's `security/` folder ([decision of 2026-10-22](../decisions/2026-10-22-security-brain.md)). A finding is written as soon as it is confirmed, with `status: open`, and the same note moves to `status: fixed` once the fix is deployed, so the brain answers both "have we seen this before" and "how did we fix it". General engineering practice stays in cortex.
+Findings, pentest results, security incidents and how each was fixed live in the `security` brain, fed by the vault's `security/` folder ([decision of 2026-10-22](../decisions/2026-10-22-security-brain.md)). Findings are split by owner ([decision of 2026-11-29](../decisions/2026-11-29-brains-by-owner.md)): `security` holds the owner's own projects, and a client or employer whose findings must not be read next to them gets its own brain, such as `acme-security`. A finding is written as soon as it is confirmed, with `status: open`, and the same note moves to `status: fixed` once the fix is deployed, so the brain answers both "have we seen this before" and "how did we fix it". General engineering practice stays in cortex, which holds shared practice only: the harness and the owner's own infrastructure live in `harness`.
 
 ```mermaid
 flowchart LR

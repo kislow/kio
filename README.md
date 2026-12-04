@@ -161,7 +161,7 @@ A notes vault kept in git and tldraw drawings built from specs are optional too:
 
 ## Status and stability
 
-kio is pre-1.0, so commands, flags and configuration can change between releases. The four packages under `pkg/` (`projects`, `scope`, `config` and `sessions`) are the public Go surface: pin a release tag and read the changelog before you move it ([Go packages](docs/go-packages.md)). Everything else, including the CLI's text output and the `internal/` packages, may change.
+kio is pre-1.0, so commands, flags and configuration can change between releases. The five packages under `pkg/` (`projects`, `scope`, `config`, `sessions` and `approval`) are the public Go surface: pin a release tag and read the changelog before you move it ([Go packages](docs/go-packages.md)). Everything else, including the CLI's text output and the `internal/` packages, may change.
 
 ## Security
 

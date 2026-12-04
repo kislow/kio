@@ -207,6 +207,23 @@ func TestSetupCodex(t *testing.T) {
 	}
 }
 
+func TestSetupVibe(t *testing.T) {
+	e := newEnv(t, "")
+	e.vars["VIBE_HOME"] = filepath.Join(e.vars["HOME"], "vibe")
+	path := filepath.Join(e.vars["VIBE_HOME"], "AGENTS.md")
+	write(t, path, "my own rule\n")
+	for range 2 { // a second run replaces the block instead of adding one
+		if err := e.app.Run(context.Background(), []string{"setup", "vibe"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ := os.ReadFile(path)
+	if !strings.HasPrefix(string(got), "my own rule\n") || strings.Count(string(got), "# Instructions") != 1 ||
+		!ki.HasBlock(string(got), ki.MarkdownComment()) {
+		t.Fatalf("AGENTS.md:\n%s", got)
+	}
+}
+
 func TestCursorNeedsIgnoredFiles(t *testing.T) {
 	e := newEnv(t, "https://github.com/work/app")
 	// git check-ignore also reads the developer's global ignore, which ki doctor
@@ -432,8 +449,8 @@ func TestRunMode(t *testing.T) {
 
 func TestRunRefusesModeTheAgentLacks(t *testing.T) {
 	e := newEnv(t, "")
-	err := e.app.Run(t.Context(), []string{"--force", "--agent", fakeAgent(t, "agy"), "--mode", "auto"})
-	if !isUserError(err) || !strings.Contains(err.Error(), "agy has no auto mode") || e.execd != nil {
+	err := e.app.Run(t.Context(), []string{"--force", "--agent", fakeAgent(t, "codex"), "--mode", "edits"})
+	if !isUserError(err) || !strings.Contains(err.Error(), "codex has no edits mode") || e.execd != nil {
 		t.Fatalf("got %v (exec %v)", err, e.execd)
 	}
 }
