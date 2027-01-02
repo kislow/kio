@@ -1,5 +1,5 @@
 # Build from the repo root: docker build -f kb/Dockerfile .
-FROM python:3.13.17-slim-trixie
+FROM python:3.15.3-slim-trixie
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir uv==0.13.5
