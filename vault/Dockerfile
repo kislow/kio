@@ -1,6 +1,6 @@
 # Build from the repo root: docker build -f vault/Dockerfile .
 # The vault pusher: obsidian-headless keeps a folder in step with Obsidian Sync, ki vault push sends it to git.
-FROM golang:1.27.3 AS build
+FROM golang:1.27.5 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -17,7 +17,7 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/ki ./cmd/ki
 
 # Node 24 is the newest LTS line; obsidian-headless needs Node 22 or later.
-FROM node:24.22.1-bookworm-slim
+FROM node:24.24.0-bookworm-slim
 ARG OBSIDIAN_HEADLESS_VERSION=0.0.14
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git openssh-client tini \

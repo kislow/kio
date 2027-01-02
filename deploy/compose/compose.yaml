@@ -18,7 +18,7 @@ services:
   falkordb:
     # Same digest as deploy/kustomization.yaml. Pulled from Docker Hub, not
     # bundled: FalkorDB's server is under the SSPL, see docs/local-stack.md.
-    image: falkordb/falkordb:6.0.3@sha256:0fb85036662ce3d1206530a38fdf7df5a92b1fb31ad23087f8d4e89038ce0812
+    image: falkordb/falkordb:6.4.2@sha256:3a6c93812690b582ce53557111b00511f678c7a00537c2b3743d11635b1e86e6
     restart: unless-stopped
     environment:
       FALKORDB_PASSWORD: ${FALKORDB_PASSWORD:?run deploy/compose/setup.sh first}
@@ -37,7 +37,7 @@ services:
     # The Temporal CLI image: `server start-dev` is its embedded development
     # server. It keeps workflow history in memory: a restart loses history, and
     # the worker recreates the sync schedule on start. Ingest state is in FalkorDB.
-    image: temporalio/temporal:1.10.0@sha256:003508da05989e7cf0d583cfce521c4bb2732e733574e3040db8f1284783baa2
+    image: temporalio/temporal:1.11.0@sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa
     restart: unless-stopped
     command: ["server", "start-dev", "--ip", "0.0.0.0", "--headless"]
     healthcheck:

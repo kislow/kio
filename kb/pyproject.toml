@@ -5,7 +5,7 @@ description = "kio knowledge base: Temporal ingest workers and the kb-query serv
 license = "Apache-2.0"
 requires-python = ">=3.13"
 dependencies = [
-  "graphiti-core[falkordb]>=0.31,<0.32",
+  "graphiti-core[falkordb]>=0.32,<0.33",
   "openai>=1.50",
   "pydantic>=2",
   "httpx>=0.27",

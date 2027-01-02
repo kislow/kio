@@ -41,7 +41,7 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: googleapis/release-please-action@v5.0.0
+      - uses: googleapis/release-please-action@v5.0.4
         id: release
         with:
           config-file: release-please-config.json
@@ -56,7 +56,7 @@ jobs:
         with:
           ref: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-      - uses: astral-sh/setup-uv@v10.3.2
+      - uses: astral-sh/setup-uv@v10.4.2
         if: ${{ steps.release.outputs.prs_created == 'true' }}
       - name: Lock ki-kb at the release version
         if: ${{ steps.release.outputs.prs_created == 'true' }}
